@@ -280,6 +280,7 @@ function findCollection(title,skipId){
     const s=sim(title,g.title);if(s>bs){bs=s;best=g}}
   return bs>=.84?best:null;
 }
+const pendHtml=()=>{const n=pendingItems().length;return n&&!running?`<div class="card" style="display:flex;gap:10px;align-items:center"><span style="flex:1;font-size:13.5px">Ждут чтения: <b>${n}</b>${lastErr?'<br><span class="mute">'+esc(lastErr)+'</span>':''}</span><button class="btn pri sm" data-act="resume">Дочитать</button></div>`:''};
 const reviewItems=()=>items.filter(i=>i.state==='review');
 const pendingItems=()=>items.filter(i=>i.state==='pending');
 const save=it=>dbPut('items',it);
@@ -334,52 +335,76 @@ async function addFiles(files){
   toast(`Добавлено: ${added}`+(dup?`, дублей пропущено: ${dup}`:'')+(fail?`, не открылось: ${fail}`:''));
   runQueue();
 }
-let worker=null,running=false,batchDone=0;
-const TESS='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('load '+src));document.head.appendChild(s)})}
+let worker=null,running=false,batchDone=0,curPct=0,lastErr='';
+const dbg=[];
+const log=m=>{dbg.push(new Date().toTimeString().slice(0,8)+' '+m);if(dbg.length>80)dbg.shift()};
+const TESS='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('не загрузился '+src));document.head.appendChild(s)})}
+const withTimeout=(p,ms,msg)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg)),ms))]);
 async function getWorker(){
   if(worker)return worker;
   setStatus('Загружаю распознавание (один раз, нужен интернет)…',3);
-  if(!window.Tesseract)await loadScript(TESS);
-  worker=await Tesseract.createWorker('rus+eng',1,{logger:m=>{
-    if(m.status==='recognizing text'&&typeof m.progress==='number')curPct=m.progress*100;
-    else if(/load|init/.test(m.status||''))setStatus('Загружаю распознавание (один раз, нужен интернет)…',5+(m.progress||0)*20);
-  }});
+  if(!window.Tesseract){log('грузим tesseract.js');await withTimeout(loadScript(TESS),60000,'tesseract.js не загрузился (jsdelivr недоступен?)')}
+  const mk=langs=>withTimeout(Tesseract.createWorker(langs,1,{
+    logger:m=>{
+      if(m.status==='recognizing text'&&typeof m.progress==='number')curPct=m.progress*100;
+      else if(/load|init/.test(m.status||''))setStatus('Загружаю распознавание (один раз, нужен интернет)…',5+(m.progress||0)*20);
+    },
+    errorHandler:e=>log('worker: '+(e&&e.message||e))
+  }),180000,'словарь '+langs+' не загрузился за 3 минуты');
+  try{worker=await mk('rus+eng');log('распознавание rus+eng готово')}
+  catch(e){
+    log('rus+eng: '+(e.message||e));
+    worker=await mk('eng');log('распознавание eng готово (только латиница)');
+    toast('Русский словарь не загрузился, читаю только латиницу');
+  }
   return worker;
 }
-let curPct=0;
 async function runQueue(){
-  if(running)return;running=true;
+  if(running)return;running=true;lastErr='';
   let wl=null;try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(e){}
+  let fails=0;
   try{
     for(;;){
       const it=pendingItems()[0];if(!it)break;
       const left=pendingItems().length;
       let w;
       try{w=await getWorker()}catch(e){
-        setStatus('');toast('Не получилось загрузить распознавание. Проверь интернет, потом открой вкладку «Добавить».');return}
+        lastErr=(e&&e.message)||String(e);log('getWorker: '+lastErr);setStatus('');
+        toast('Распознавание не загрузилось: '+lastErr);break}
       curPct=0;
       const tick=setInterval(()=>setStatus(`Читаю скриншот ${batchDone+1} из ${batchDone+left}…`,((batchDone+curPct/100)/(batchDone+left))*100),400);
       try{
         const bmp=await createImageBitmap(it.blob);
         const cv=preprocess(bmp);if(bmp.close)bmp.close();
-        const r=await w.recognize(cv);
-        applyOcr(it,r.data,cv.height);
-      }catch(e){it.state='review';it.cands=[];it.cat='other';it.title=''}
+        const r=await withTimeout(w.recognize(cv,{},{text:true,blocks:true}),90000,'распознавание зависло');
+        applyOcr(it,r.data,cv.height);fails=0;
+      }catch(e){
+        lastErr=(e&&e.message)||String(e);log('recognize: '+lastErr);fails++;
+        if(/завис/.test(lastErr)){try{await worker.terminate()}catch(_){}worker=null}
+        if(fails>=3){clearInterval(tick);toast('Чтение не получается: '+lastErr);break}
+        it.state='review';it.cands=[];it.cat='other';it.title='';it.err=lastErr;
+      }
       clearInterval(tick);
       await save(it);batchDone++;render();
     }
   }finally{running=false;batchDone=0;setStatus('');render();try{if(wl)wl.release()}catch(e){}}
 }
 function applyOcr(it,data,H){
-  const cands=extractCands(getLines(data),H);
+  let lines=getLines(data);
+  if(!lines.length&&data.text){
+    lines=String(data.text).split('\n').map((t,i)=>({text:t,confidence:data.confidence||70,bbox:{x0:0,x1:100,y0:i*30,y1:i*30+24}}));
+    H=lines.length*30+1;
+  }
+  log(`скриншот: строк ${lines.length}, символов ${String(data.text||'').length}`);
+  const cands=extractCands(lines,H);
   let {cat,detected}=bestCat(scoreCats(data.text||''));
   let title=cands[0]||'';
   const al=rules.aliases[norm(title)];if(al)title=al;
   const g=title?findCollection(title,it.id):null;
   if(g){title=g.title;cat=g.cat;detected=true}
   else if(title&&rules.cats[norm(title)]){cat=rules.cats[norm(title)];detected=true}
-  it.title=title;it.cat=cat;it.cands=cands;
+  it.title=title;it.cat=cat;it.cands=cands;it.nl=lines.length;delete it.err;
   it.state=(title&&detected)?'ok':'review';
 }
 async function pullInbox(){
@@ -421,8 +446,9 @@ function gridHtml(){
 }
 function viewLib(){
   const cols=collections();
+  const pb=pendHtml();
   const cnt=id=>cols.filter(g=>id==='all'||g.cat===id).reduce((s,g)=>s+g.items.length,0);
-  return `<div class="chips"><button class="chip${ui.cat==='all'?' on':''}" data-act="cat" data-c="all">Все <em>${cnt('all')}</em></button>`+
+  return pb+`<div class="chips"><button class="chip${ui.cat==='all'?' on':''}" data-act="cat" data-c="all">Все <em>${cnt('all')}</em></button>`+
    CATS.filter(c=>cnt(c.id)||ui.cat===c.id).map(c=>`<button class="chip${ui.cat===c.id?' on':''}" data-act="cat" data-c="${c.id}"><i style="background:${c.c}"></i>${c.n} <em>${cnt(c.id)}</em></button>`).join('')+
    `</div><input class="search" id="q" type="search" placeholder="Найти сборник…" value="${esc(ui.q)}"><div id="grid">${gridHtml()}</div>`;
 }
@@ -436,14 +462,14 @@ function viewGroup(){
 }
 function viewRev(){
   const rv=reviewItems();
-  if(!rv.length)return `<div class="empty">${FOX}<b>Всё разобрано</b>Сюда попадают скриншоты, в которых лис не уверен в названии или разделе.</div>`;
+  if(!rv.length)return pendHtml()+`<div class="empty">${FOX}<b>Всё разобрано</b>Сюда попадают скриншоты, в которых лис не уверен в названии или разделе.</div>`;
   const t=[...new Set(collections().map(g=>g.title))];
   $('#titles').innerHTML=t.map(x=>`<option value="${esc(x)}">`).join('');
-  return `<h2>Разбор: ${rv.length}</h2><div class="row" style="margin:0 0 12px"><button class="btn sm" data-act="acceptall">Принять все предложенные</button></div>`+rv.map(it=>{
+  return pendHtml()+`<h2>Разбор: ${rv.length}</h2><div class="row" style="margin:0 0 12px"><button class="btn sm" data-act="acceptall">Принять все предложенные</button></div>`+rv.map(it=>{
     const d=drafts[it.id]||(drafts[it.id]={title:it.title||'',cat:it.cat||'other'});
     return `<div class="card rv" data-id="${it.id}"><button class="pic" data-act="peek" data-id="${it.id}"><img src="${turl(it)}" alt=""></button><div class="bd2">
      <input class="field ti" list="titles" placeholder="Название" value="${esc(d.title)}">
-     ${it.cands&&it.cands.length?`<div class="cands">${it.cands.slice(0,4).map(c=>`<button class="cand" data-act="cand" data-t="${esc(c)}">${esc(c)}</button>`).join('')}</div>`:'<div class="mute" style="font-size:12.5px">Название не прочиталось, впиши сам</div>'}
+     ${it.cands&&it.cands.length?`<div class="cands">${it.cands.slice(0,4).map(c=>`<button class="cand" data-act="cand" data-t="${esc(c)}">${esc(c)}</button>`).join('')}</div>`:`<div class="mute" style="font-size:12.5px">${it.err?'Ошибка чтения: '+esc(it.err):'Название не прочиталось (строк: '+(it.nl||0)+'), впиши сам'}</div>`}
      <div class="cats">${catChips(d.cat)}</div>
      <div class="row"><button class="btn sm pri" data-act="rvok">В сборник</button><button class="btn sm dng" data-act="rvdel">Удалить</button></div></div></div>`}).join('');
 }
@@ -600,8 +626,12 @@ const acts={
   gdel:async()=>{const g=collections().find(x=>x.key===ui.group);await back();
     confirmSheet(`Удалить сборник «${g.title}» и ${g.items.length} скриншотов?`,'Удалить',async()=>{
       for(const it of [...g.items])await delItem(it);await back();render()})},
-  menu:()=>sheet(`<h3>Меню</h3><button class="btn" data-act="mzip">Выгрузить всё в ZIP (папки по разделам)</button><button class="btn" data-act="mforget">Забыть всё выученное</button><button class="btn dng" data-act="mwipe">Удалить все скриншоты</button>`),
+  menu:()=>sheet(`<h3>Меню</h3><button class="btn" data-act="mzip">Выгрузить всё в ZIP (папки по разделам)</button><button class="btn" data-act="mreread">Перечитать всё, что на разборе</button><button class="btn" data-act="mdiag">Что происходит (диагностика)</button><button class="btn" data-act="mforget">Забыть всё выученное</button><button class="btn dng" data-act="mwipe">Удалить все скриншоты</button>`),
   mzip:async()=>{await back();const cs=collections();if(!cs.length){toast('Пока нечего выгружать');return}zipOut(cs,'lis-sortirovochnaya.zip')},
+  mreread:async()=>{await back();const rv=reviewItems();if(!rv.length){toast('На разборе пусто');return}
+    for(const it of rv){it.state='pending';it.err='';await save(it)}render();runQueue()},
+  mdiag:async()=>{await back();
+    sheet(`<h3>Что происходит</h3><div class="mute" style="font-size:13px;margin-bottom:8px">Всего: ${items.length}. Разложено: ${items.filter(i=>i.state==='ok').length}, на разборе: ${reviewItems().length}, ждут: ${pendingItems().length}. Распознавание: ${worker?'загружено':'не загружено'}${running?', идёт чтение':''}.</div><pre style="white-space:pre-wrap;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;user-select:text;max-height:45dvh;overflow:auto">${esc(dbg.join('\n')||'пока пусто'+(lastErr?'\n'+lastErr:''))}</pre>`)},
   mforget:async()=>{await back();rules={aliases:{},cats:{}};saveRules();toast('Лис забыл все поправки')},
   mwipe:async()=>{await back();confirmSheet('Удалить все скриншоты без возможности вернуть?','Удалить всё',async()=>{
     for(const it of [...items])await delItem(it);ui.group=null;render();toast('Всё удалено')})}

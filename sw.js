@@ -1,5 +1,5 @@
 /* Лисья сортировочная: офлайн-кэш и приём скриншотов через «Поделиться». */
-const V = 'sorter-v2', EXT = 'sorter-ext';
+const V = 'sorter-v3', EXT = 'sorter-ext';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
