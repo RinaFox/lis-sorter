@@ -108,6 +108,14 @@ h2{font:700 24px/1.1 var(--disp);margin:6px 0 10px}
 .sh .row .btn{margin-top:14px;justify-content:center}
 #toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--surf2);border:1px solid var(--line);padding:10px 16px;border-radius:14px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:70;max-width:88vw;text-align:center}
 #toast.on{opacity:1;transform:translate(-50%,0)}
+.lh{display:flex;align-items:center;gap:8px;margin:0 0 6px;font:700 21px var(--disp)}
+.lh i{width:10px;height:10px;border-radius:50%}
+.lh em{font:500 13px var(--ui);font-style:normal;color:var(--mute)}
+.lrow{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:10px 2px;border-bottom:1px solid var(--line)}
+.lrow:last-child{border:0}
+.lrow .n{color:var(--mute);width:28px;font-size:13px;flex:none}
+.lrow .t{flex:1;min-width:0}
+.lrow em{font-style:normal;color:var(--mute);font-size:13px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -122,6 +130,7 @@ h2{font:700 24px/1.1 var(--disp);margin:6px 0 10px}
 <main id="main"></main>
 <nav>
   <button data-act="nav" data-tab="lib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>Сборники</button>
+  <button data-act="nav" data-tab="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>Списки</button>
   <button data-act="nav" data-tab="rev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><path d="M16 17l2 2 4-4"/></svg>Разбор<span class="bd" id="bd" hidden></span></button>
   <button data-act="nav" data-tab="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Добавить</button>
 </nav>
@@ -147,9 +156,9 @@ const CATS=[
 const KW={
  fic:{s:['archiveofourown','archive of our own','ao3','ficbook','фикбук','fanfiction','фанфик','fanfic','wattpad','ваттпад','additional tags','пейринг','пэйринг','фэндом','фандом','kudos','author’s note',"author's note",'слэш','фемслэш','гет'],
       w:['chapter','глава','words:','hits','слов','отзыв','explicit','mature','m/m','f/m','bookmarks']},
- anime:{s:['anime','аниме','crunchyroll','anilist','myanimelist','shikimori','шикимори','animego','anilibria','аниливрия','sovetromantica','jut.su','animevost','anilab'],
+ anime:{s:['anime','аниме','crunchyroll','anilist','myanimelist','shikimori','шикимори','animego','anilibria','аниливрия','sovetromantica','jut.su','animevost','anilab','anime guide'],
       w:['эпизод','episode','ova','студия','studio','опенинг','сэйю','озвучка','subbed']},
- drama:{s:['дорама','дорамы','kdrama','k-drama','korean drama','mydramalist','viki','doramalive','дорамалив','asianwiki','kocowa','wavve','jdrama','cdrama','dramacool','kissasian','корейск'],
+ drama:{s:['дорама','дорамы','dorama','дорам','kdrama','k-drama','korean drama','mydramalist','viki','doramalive','дорамалив','asianwiki','kocowa','wavve','jdrama','cdrama','dramacool','kissasian','корейск'],
       w:['серия','episode','актёры','актеры','cast','tvn','jtbc','kbs','mbc','sbs']},
  manhwa:{s:['manhwa','manhua','манхва','манхуа','webtoon','вебтун','tapas','tappytoon','lezhin','kakaopage','mangadex','ridibooks','toomics','manga','манга','mangalib','мангалиб','remanga','реманга','senkuro','asura'],
       w:['chapter','глава','scan','скан','рейтинг']},
@@ -161,6 +170,8 @@ const KW={
 const NOISE=[/^\d{1,2}[:.]\d{2}/,/https?:|www\.|\.(com|net|org|ru|io|me|ua|tv)(?![\p{L}])/iu,
  /^(chapter|глава|part|часть|ch\.?|ep\.?|episode|эпизод|серия|сезон|season)\s*\d+/iu,
  /^(kudos|hits|words|comments|bookmarks|rating|warnings?|fandoms?|relationships?|characters?|additional tags|language|stats|published|updated|completed|подписаться|поделиться|читать|назад|далее|меню|поиск|home|menu|search|share|like|follow|скачать|by|автор|рейтинг|жанр|теги|tags|summary|описание|notes|примечани)(?![\p{L}])/iu];
+NOISE.push(/(добавить комментар|add a comment|view repl|показать ответ|creating image|translate|перевести|комментари|ответить|озвучивается)/iu);
+const QKW=[[/фильм|film|movie|мультфильм|кино/i,'movie'],[/сериал|series|tv show/i,'series'],[/дорам|drama|dorama/i,'drama'],[/аниме|anime/i,'anime'],[/манг|манхв|manga|manhwa|webtoon/i,'manhwa'],[/фанфик|fanfic|ранобэ/i,'fic']];
 const EXPL=/^(?:название|title|name|фанфик|работа|work)\s*[:：\-–—]\s*(.{3,})$/iu;
 
 function norm(s){return String(s||'').toLowerCase().replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim()}
@@ -190,6 +201,7 @@ function eligible(t,conf){
   const letters=(t.match(/\p{L}/gu)||[]).length;
   if(letters<3||letters/t.length<.6)return false;
   if((conf||0)<45)return false;
+  if(/[@©®™]/.test(t))return false;
   return !NOISE.some(r=>r.test(t));
 }
 function getLines(d){
@@ -235,6 +247,22 @@ function bestCat(sc){
   const top=e[0];
   return {cat:top[1]>0?top[0]:'other',detected:top[1]>=3&&top[1]>e[1][1]};
 }
+function quotedTitles(text){
+  const t=String(text||'').replace(/\s+/g,' ');
+  const re=/[«“„"]\s*([^«»“”„"]{2,70}?)\s*[»”"“]/gu;
+  const out=[];let m;
+  while((m=re.exec(t))){
+    if(/[?!]\s*$/.test(m[1])||/…|\.\.\./.test(m[1]))continue;
+    const s=cleanLine(m[1]).replace(/[.,;:!?…]+$/,'');
+    if(!s||s.split(' ').length>7)continue;
+    if((s.match(/\p{L}/gu)||[]).length<3)continue;
+    if(NOISE.some(r=>r.test(s)))continue;
+    const before=t.slice(Math.max(0,m.index-40),m.index);
+    let cat=null;for(const [r,c] of QKW){if(r.test(before)){cat=c;break}}
+    out.push({t:s,cat,pos:m.index});
+  }
+  return out;
+}
 //#LOGIC-END
 
 /* ---------- хранилище ---------- */
@@ -259,7 +287,7 @@ const saveRules=()=>{try{localStorage.setItem('ls_rules',JSON.stringify(rules))}
 
 /* ---------- состояние ---------- */
 let items=[];
-const ui={tab:'lib',cat:'all',q:'',group:null,viewer:null};
+const ui={tab:'lib',cat:'all',q:'',group:null,viewer:null,counts:false};
 const drafts={};
 const urls=new Map();
 const turl=it=>{if(!urls.has(it.id))urls.set(it.id,URL.createObjectURL(it.thumb));return urls.get(it.id)};
@@ -396,16 +424,27 @@ function applyOcr(it,data,H){
     lines=String(data.text).split('\n').map((t,i)=>({text:t,confidence:data.confidence||70,bbox:{x0:0,x1:100,y0:i*30,y1:i*30+24}}));
     H=lines.length*30+1;
   }
-  log(`скриншот: строк ${lines.length}, символов ${String(data.text||'').length}`);
-  const cands=extractCands(lines,H);
-  let {cat,detected}=bestCat(scoreCats(data.text||''));
+  const text=String(data.text||'');
+  log(`скриншот: строк ${lines.length}, символов ${text.length}`);
+  it.text=text.slice(0,2500);it.H=H;
+  it.lines=lines.filter(l=>l.bbox).slice(0,70).map(l=>({t:String(l.text||'').trim().slice(0,100),c:Math.round(l.confidence||0),y0:l.bbox.y0,y1:l.bbox.y1}));
+  let cands=extractCands(lines,H);
+  const qs=quotedTitles(text).sort((a,b)=>(b.cat?1:0)-(a.cat?1:0)||a.pos-b.pos);
+  let strong=false,hint=null;
+  if(qs.length){
+    const qt=[...new Set(qs.map(q=>q.t))];
+    cands=[...qt,...cands.filter(c=>!qt.some(q=>norm(q)===norm(c)))].slice(0,6);
+    strong=true;hint=qs[0].cat;
+  }
+  let {cat,detected}=bestCat(scoreCats(text));
+  if(hint){cat=hint;detected=true}
   let title=cands[0]||'';
   const al=rules.aliases[norm(title)];if(al)title=al;
   const g=title?findCollection(title,it.id):null;
   if(g){title=g.title;cat=g.cat;detected=true}
   else if(title&&rules.cats[norm(title)]){cat=rules.cats[norm(title)];detected=true}
   it.title=title;it.cat=cat;it.cands=cands;it.nl=lines.length;delete it.err;
-  it.state=(title&&detected)?'ok':'review';
+  it.state=(title&&(detected||strong))?'ok':'review';
 }
 async function pullInbox(){
   try{
@@ -473,6 +512,36 @@ function viewRev(){
      <div class="cats">${catChips(d.cat)}</div>
      <div class="row"><button class="btn sm pri" data-act="rvok">В сборник</button><button class="btn sm dng" data-act="rvdel">Удалить</button></div></div></div>`}).join('');
 }
+function listText(only){
+  const cols=collections(),out=[];
+  for(const c of CATS){
+    if(only&&c.id!==only)continue;
+    const g=cols.filter(x=>x.cat===c.id).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
+    if(!g.length)continue;
+    out.push(c.n.toUpperCase()+' ('+g.length+')');
+    g.forEach((x,i)=>out.push((i+1)+'. '+x.title+(ui.counts?' ['+x.items.length+']':'')));
+    out.push('');
+  }
+  return out.join('\n').trim();
+}
+function viewList(){
+  const cols=collections();
+  if(!cols.length)return pendHtml()+`<div class="empty">${FOX}<b>Списков пока нет</b>Когда лис разложит скриншоты, здесь появятся названия по разделам.</div>`;
+  let h=pendHtml()+`<h2>Списки</h2><div class="row" style="margin:0 0 8px"><button class="btn sm pri" data-act="lcopy" data-c="">Копировать всё</button><button class="btn sm" data-act="ltxt">Скачать .txt</button><button class="btn sm" data-act="lshare">Отправить</button></div><div class="chips"><button class="chip${ui.counts?' on':''}" data-act="lcnt">Показывать число скринов</button></div>`;
+  for(const c of CATS){
+    const g=cols.filter(x=>x.cat===c.id).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
+    if(!g.length)continue;
+    h+=`<div class="card"><div class="lh"><i style="background:${c.c}"></i>${c.n} <em>${g.length}</em><button class="btn sm" style="margin-left:auto" data-act="lcopy" data-c="${c.id}">Копировать</button></div>`+
+      g.map((x,i)=>`<button class="lrow" data-act="grp" data-k="${esc(x.key)}"><span class="n">${i+1}</span><span class="t">${esc(x.title)}</span>${ui.counts?`<em>${x.items.length}</em>`:''}</button>`).join('')+`</div>`;
+  }
+  const rv=reviewItems().length;
+  if(rv)h+=`<div class="tip">Ещё <b>${rv}</b> скриншотов ждут разбора. После подтверждения их названия тоже попадут в списки.</div>`;
+  return h;
+}
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t);return true}catch(e){
+    try{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;opacity:0';document.body.appendChild(a);a.select();const ok=document.execCommand('copy');a.remove();return ok}catch(_){return false}}
+}
 function viewAdd(){
   const cols=collections(),p=pendingItems().length;
   return `<h2>Добавить скриншоты</h2>
@@ -487,7 +556,7 @@ function viewAdd(){
 function render(){
   const m=$('#main'),st=m.scrollTop;
   if(ui.group&&!groupItems().length)ui.group=null;
-  m.innerHTML=ui.group?viewGroup():ui.tab==='lib'?viewLib():ui.tab==='rev'?viewRev():viewAdd();
+  m.innerHTML=ui.group?viewGroup():ui.tab==='lib'?viewLib():ui.tab==='rev'?viewRev():ui.tab==='list'?viewList():viewAdd();
   m.scrollTop=st;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===ui.tab));
   const n=reviewItems().length,bd=$('#bd');bd.hidden=!n;bd.textContent=n;
@@ -562,11 +631,11 @@ function learn(it,title,cat){
 }
 async function fileOne(it,title,cat){
   const ex=collections().find(g=>norm(g.title)===norm(title)&&g.cat===cat);
-  it.title=ex?ex.title:title;it.cat=cat;it.state='ok';
+  it.title=ex?ex.title:title;it.cat=cat;it.state='ok';it.manual=true;
   learn(it,it.title,cat);delete drafts[it.id];await save(it);
 }
 async function setGroup(g,title,cat){
-  for(const it of g.items){it.title=title;it.cat=cat;await save(it)}
+  for(const it of g.items){it.title=title;it.cat=cat;it.manual=true;await save(it)}
   rules.cats[norm(title)]=cat;saveRules();
   ui.group=cat+'|'+norm(title);
 }
@@ -577,11 +646,18 @@ async function delItem(it){
 const acts={
   nav:async b=>{if(layers.length)await back(layers.length);ui.tab=b.dataset.tab;ui.group=null;render();$('#main').scrollTop=0},
   cat:b=>{ui.cat=b.dataset.c;render()},
-  grp:b=>{ui.group=b.dataset.k;ui.tab='lib';render();$('#main').scrollTop=0;layer(()=>{ui.group=null;render()})},
+  grp:b=>{ui.group=b.dataset.k;render();$('#main').scrollTop=0;layer(()=>{ui.group=null;render()})},
   back:()=>back(),
   th:b=>{const ids=groupItems().map(i=>i.id);openViewer(ids,ids.indexOf(b.dataset.id))},
   peek:b=>openViewer([b.dataset.id],0),
   pick:()=>$('#file').click(),
+  lcopy:async b=>{const t=listText(b.dataset.c||null);if(!t){toast('Список пуст');return}toast(await copyText(t)?'Список скопирован':'Не получилось скопировать')},
+  lcnt:()=>{ui.counts=!ui.counts;render()},
+  ltxt:()=>{const t=listText(null);if(!t){toast('Список пуст');return}
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain;charset=utf-8'}));a.download='spisok-nazvanij.txt';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast('Файл сохранён')},
+  lshare:async()=>{const t=listText(null);if(!t){toast('Список пуст');return}
+    try{if(navigator.share){await navigator.share({title:'Мои списки',text:t});return}}catch(e){if(e&&e.name==='AbortError')return}
+    toast(await copyText(t)?'Список скопирован':'Не получилось отправить')},
   pickfiles:()=>$('#file2').click(),
   pickdir:async()=>{
     if(window.showDirectoryPicker){
@@ -626,8 +702,15 @@ const acts={
   gdel:async()=>{const g=collections().find(x=>x.key===ui.group);await back();
     confirmSheet(`Удалить сборник «${g.title}» и ${g.items.length} скриншотов?`,'Удалить',async()=>{
       for(const it of [...g.items])await delItem(it);await back();render()})},
-  menu:()=>sheet(`<h3>Меню</h3><button class="btn" data-act="mzip">Выгрузить всё в ZIP (папки по разделам)</button><button class="btn" data-act="mreread">Перечитать всё, что на разборе</button><button class="btn" data-act="mdiag">Что происходит (диагностика)</button><button class="btn" data-act="mforget">Забыть всё выученное</button><button class="btn dng" data-act="mwipe">Удалить все скриншоты</button>`),
+  menu:()=>sheet(`<h3>Меню</h3><button class="btn" data-act="mzip">Выгрузить всё в ZIP (папки по разделам)</button><button class="btn" data-act="mreparse">Пересортировать по новым правилам</button><button class="btn" data-act="mreread">Перечитать всё, что на разборе</button><button class="btn" data-act="mdiag">Что происходит (диагностика)</button><button class="btn" data-act="mforget">Забыть всё выученное</button><button class="btn dng" data-act="mwipe">Удалить все скриншоты</button>`),
   mzip:async()=>{await back();const cs=collections();if(!cs.length){toast('Пока нечего выгружать');return}zipOut(cs,'lis-sortirovochnaya.zip')},
+  mreparse:async()=>{await back();let n=0,skip=0;
+    for(const it of items){
+      if(it.manual||it.state==='pending')continue;
+      if(!it.lines){skip++;continue}
+      applyOcr(it,{text:it.text,lines:it.lines.map(l=>({text:l.t,confidence:l.c,bbox:{x0:0,x1:1,y0:l.y0,y1:l.y1}}))},it.H||2000);
+      await save(it);n++}
+    render();toast(`Пересортировано: ${n}`+(skip?`. Без сохранённого текста: ${skip}`:''))},
   mreread:async()=>{await back();const rv=reviewItems();if(!rv.length){toast('На разборе пусто');return}
     for(const it of rv){it.state='pending';it.err='';await save(it)}render();runQueue()},
   mdiag:async()=>{await back();
