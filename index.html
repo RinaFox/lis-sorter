@@ -25,6 +25,9 @@ header svg.logo{width:34px;height:34px;flex:none}
 header h1{flex:1;margin:0;font:700 25px/1 var(--disp);color:var(--a);letter-spacing:.2px}
 .ib{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;color:var(--mute)}
 .ib:active{background:var(--surf2)}
+#inst{display:flex;align-items:center;gap:10px;margin:0 14px 8px;padding:10px 12px;border-radius:14px;background:var(--surf);border:1px solid var(--a);font-size:13px}
+#inst[hidden]{display:none}
+#inst span{flex:1}
 #strip{display:none;margin:0 14px 6px;padding:8px 12px;border-radius:12px;background:var(--surf);border:1px solid var(--line);font-size:13px;color:var(--mute)}
 #strip.on{display:block}
 #strip b{color:var(--a);font-weight:500}
@@ -110,11 +113,12 @@ h2{font:700 24px/1.1 var(--disp);margin:6px 0 10px}
 </head>
 <body>
 <header>
-  <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><polygon points="6,8 22,20 42,20 58,8 55,36 44,50 32,58 20,50 9,36" fill="#f5b83d"/><polygon points="20,50 32,40 44,50 32,58" fill="#f3e6d0"/><circle cx="23" cy="33" r="2.9" fill="#0d0a0e"/><circle cx="41" cy="33" r="2.9" fill="#0d0a0e"/><polygon points="28,47 36,47 32,52" fill="#0d0a0e"/></svg>
+  <svg class="logo" aria-hidden="true" viewBox="0 0 64 64"><polygon points="32,20 26,22 9,4 14,28 8,38 14,50 24,58 32,61 40,58 50,50 56,38 50,28 55,4 38,22" fill="#0c0d0b" stroke="#b6f23a" stroke-width="1.7" stroke-linejoin="round"/><polygon points="13,10 17,22 21,22" fill="#f5b83d"/><polygon points="51,10 47,22 43,22" fill="#f5b83d"/><polygon points="14,33 28,39 26,42 16,38" fill="#e8ff4a"/><polygon points="50,33 36,39 38,42 48,38" fill="#e8ff4a"/><path d="M32 22v9M28 26l4 5 4-5" fill="none" stroke="#b6f23a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 41L22 52" stroke="#b6f23a" stroke-width="1.7" stroke-linecap="round" opacity=".8"/><path d="M53 41L42 52" stroke="#b6f23a" stroke-width="1.7" stroke-linecap="round" opacity=".8"/><polygon points="29,52 35,52 32,57" fill="#b6f23a"/></svg>
   <h1>Лисья сортировочная</h1>
   <button class="ib" data-act="menu" aria-label="Меню"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
 </header>
 <div id="strip"></div>
+<div id="inst" hidden><span>Поставь сортировочную на экран, и она откроется как обычное приложение.</span><button class="btn pri sm" id="instBtn" type="button">Поставить</button></div>
 <main id="main"></main>
 <nav>
   <button data-act="nav" data-tab="lib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>Сборники</button>
@@ -125,6 +129,8 @@ h2{font:700 24px/1.1 var(--disp);margin:6px 0 10px}
 <div id="sheet"></div>
 <div id="toast"></div>
 <input type="file" id="file" accept="image/*" multiple hidden>
+<input type="file" id="file2" accept="*/*" multiple hidden>
+<input type="file" id="dir" webkitdirectory multiple hidden>
 <datalist id="titles"></datalist>
 
 <script>
@@ -308,8 +314,9 @@ function preprocess(bmp){
 }
 
 /* ---------- добавление и распознавание ---------- */
+const isImg=f=>f&&(/^image\//.test(f.type||'')||/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(f.name||''));
 async function addFiles(files){
-  files=files.filter(f=>f&&f.type&&f.type.startsWith('image/'));
+  files=files.filter(isImg);
   if(!files.length)return;
   const known=new Set(items.map(i=>i.src).filter(Boolean));
   let added=0,dup=0,fail=0;
@@ -343,6 +350,7 @@ async function getWorker(){
 let curPct=0;
 async function runQueue(){
   if(running)return;running=true;
+  let wl=null;try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(e){}
   try{
     for(;;){
       const it=pendingItems()[0];if(!it)break;
@@ -361,7 +369,7 @@ async function runQueue(){
       clearInterval(tick);
       await save(it);batchDone++;render();
     }
-  }finally{running=false;batchDone=0;setStatus('');render()}
+  }finally{running=false;batchDone=0;setStatus('');render();try{if(wl)wl.release()}catch(e){}}
 }
 function applyOcr(it,data,H){
   const cands=extractCands(getLines(data),H);
@@ -402,7 +410,7 @@ function setStatus(t,pct){
   s.className='on';s.innerHTML=`<b>${esc(t)}</b>`+(pct!=null?`<div id="bar"><i style="width:${Math.min(100,Math.max(2,pct))}%"></i></div>`:'');
 }
 const catChips=(sel,cls='catc')=>CATS.map(c=>`<button class="chip ${cls}${c.id===sel?' on':''}" data-c="${c.id}"><i style="background:${c.c}"></i>${c.n}</button>`).join('');
-const FOX='<svg viewBox="0 0 64 64"><polygon points="6,8 22,20 42,20 58,8 55,36 44,50 32,58 20,50 9,36" fill="#f5b83d"/><polygon points="20,50 32,40 44,50 32,58" fill="#f3e6d0"/><circle cx="23" cy="33" r="2.9" fill="#0d0a0e"/><circle cx="41" cy="33" r="2.9" fill="#0d0a0e"/><polygon points="28,47 36,47 32,52" fill="#0d0a0e"/></svg>';
+const FOX='<svg viewBox="0 0 64 64"><polygon points="32,20 26,22 9,4 14,28 8,38 14,50 24,58 32,61 40,58 50,50 56,38 50,28 55,4 38,22" fill="#0c0d0b" stroke="#b6f23a" stroke-width="1.7" stroke-linejoin="round"/><polygon points="13,10 17,22 21,22" fill="#f5b83d"/><polygon points="51,10 47,22 43,22" fill="#f5b83d"/><polygon points="14,33 28,39 26,42 16,38" fill="#e8ff4a"/><polygon points="50,33 36,39 38,42 48,38" fill="#e8ff4a"/><path d="M32 22v9M28 26l4 5 4-5" fill="none" stroke="#b6f23a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 41L22 52" stroke="#b6f23a" stroke-width="1.7" stroke-linecap="round" opacity=".8"/><path d="M53 41L42 52" stroke="#b6f23a" stroke-width="1.7" stroke-linecap="round" opacity=".8"/><polygon points="29,52 35,52 32,57" fill="#b6f23a"/></svg>';
 
 function gridHtml(){
   const cols=collections(),q=norm(ui.q);
@@ -442,10 +450,12 @@ function viewRev(){
 function viewAdd(){
   const cols=collections(),p=pendingItems().length;
   return `<h2>Добавить скриншоты</h2>
-  <button class="big" id="drop" data-act="pick"><b>Выбрать из галереи</b><span class="mute">Можно сразу много. Лис прочитает названия и разложит всё сам.</span></button>
+  <button class="big" id="drop" data-act="pickdir"><b>Папка со скриншотами</b><span class="mute">Выбери папку целиком, лимита на количество нет. Лис прочитает названия и разложит всё сам.</span></button>
+  <div class="row" style="margin-top:10px"><button class="btn sm" data-act="pickfiles">Файлы без лимита</button><button class="btn sm" data-act="pick">Из галереи (до 100)</button></div>
   ${p&&!running?`<div class="row" style="margin-top:12px"><button class="btn pri" data-act="resume">Дочитать оставшиеся: ${p}</button></div>`:''}
   <div class="stat"><div><b>${items.filter(i=>i.state==='ok').length}</b>разложено</div><div><b>${cols.length}</b>сборников</div><div><b>${reviewItems().length}</b>на разборе</div></div>
-  <div class="tip"><b>Быстрее всего через «Поделиться».</b> Установи приложение (меню Chrome, «Добавить на главный экран»). Потом в галерее открой скриншот, нажми «Поделиться» и выбери «Лисья сортировочная». Можно выделить сразу несколько.</div>
+  <div class="tip"><b>Папку не видно?</b> Если кнопка папки не открывает выбор папки, жми «Файлы без лимита»: в системном окне открой папку Screenshots, выдели один файл долгим нажатием и выбери все.</div>
+  <div class="tip"><b>Быстрее всего через «Поделиться».</b> Установи приложение (кнопка «Поставить» сверху или меню Chrome, «Добавить на главный экран»). Потом в галерее открой скриншот, нажми «Поделиться» и выбери «Лисья сортировочная». Можно выделить сразу несколько.</div>
   <div class="tip"><b>Чем дольше пользуешься, тем умнее.</b> Когда ты исправляешь название или раздел, лис запоминает это и в следующий раз кладёт сам.</div>`;
 }
 function render(){
@@ -546,6 +556,15 @@ const acts={
   th:b=>{const ids=groupItems().map(i=>i.id);openViewer(ids,ids.indexOf(b.dataset.id))},
   peek:b=>openViewer([b.dataset.id],0),
   pick:()=>$('#file').click(),
+  pickfiles:()=>$('#file2').click(),
+  pickdir:async()=>{
+    if(window.showDirectoryPicker){
+      try{const d=await showDirectoryPicker();const out=[];setStatus('Читаю папку…');
+        const walk=async dir=>{for await(const [n,h] of dir.entries()){if(h.kind==='file'){if(isImg({name:n,type:''}))out.push(await h.getFile())}else await walk(h)}};
+        await walk(d);setStatus('');addFiles(out);return}catch(e){setStatus('');if(e&&e.name==='AbortError')return}
+    }
+    $('#dir').click();
+  },
   resume:()=>runQueue(),
   shclose:()=>back(),
   vclose:()=>back(),
@@ -597,10 +616,16 @@ document.addEventListener('input',e=>{
   if(e.target.id==='q'){ui.q=e.target.value;$('#grid').innerHTML=gridHtml()}
   else if(e.target.classList.contains('ti')){const c=e.target.closest('.rv');if(c&&drafts[c.dataset.id])drafts[c.dataset.id].title=e.target.value}
 });
-$('#file').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';addFiles(f)});
+for(const id of ['file','file2','dir'])$('#'+id).addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';addFiles(f)});
 document.addEventListener('dragover',e=>{e.preventDefault()});
 document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files.length)addFiles([...e.dataTransfer.files])});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pullInbox()});
+
+/* ---------- установка на экран ---------- */
+let deferredInstall=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;$('#inst').hidden=false});
+addEventListener('appinstalled',()=>{$('#inst').hidden=true;deferredInstall=null;toast('Сортировочная на экране')});
+$('#instBtn').onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice}catch(e){}deferredInstall=null;$('#inst').hidden=true};
 
 /* ---------- запуск ---------- */
 (async()=>{
