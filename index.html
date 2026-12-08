@@ -97,6 +97,9 @@ textarea.field{min-height:200px;resize:vertical}
 #toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--surf2);border:1px solid var(--line);padding:10px 16px;border-radius:14px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:70;max-width:90vw;display:flex;gap:14px;align-items:center}
 #toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 #toast button{color:var(--a);font-weight:600}
+
+.chip.add{border-style:dashed;color:var(--a)}
+.colrow{padding-bottom:4px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -138,15 +141,21 @@ function parseLines(text){
   }
   return out;
 }
-function listText(items,cats,withMarks){
+function listText(items,cats,withMarks,cols){
+  cols=cols||[];
   const out=[];
+  const line=(i,k)=>(withMarks?(i.done?'☑ ':'☐ '):(k+1)+'. ')+i.title+(i.note?' — '+i.note:'');
   for(const c of CATS){
     if(cats&&!cats.includes(c.id))continue;
     const g=items.filter(i=>i.cat===c.id);
     if(!g.length)continue;
-    out.push(c.n.toUpperCase()+' ('+g.length+')');
-    g.forEach((i,k)=>out.push((withMarks?(i.done?'☑ ':'☐ '):(k+1)+'. ')+i.title+(i.note?' — '+i.note:'')));
-    out.push('');
+    const groups=[];
+    for(const col of cols.filter(x=>x.cat===c.id)){
+      const gi=g.filter(i=>i.col===col.id);if(gi.length)groups.push({h:c.n.toUpperCase()+' · '+col.name,items:gi});
+    }
+    const rest=g.filter(i=>!i.col||!cols.some(x=>x.id===i.col));
+    if(rest.length)groups.push({h:c.n.toUpperCase(),items:rest});
+    for(const gr of groups){out.push(gr.h+' ('+gr.items.length+')');gr.items.forEach((i,k)=>out.push(line(i,k)));out.push('')}
   }
   return out.join('\n').trim();
 }
@@ -157,12 +166,14 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const catOf=id=>CATS.find(c=>c.id===id)||CATS[0];
 const KEY='lis_lists_v1';
-let S={items:[],hand:true};
+let S={items:[],cols:[],hand:true};
 try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.items))S=Object.assign(S,r)}catch(e){}
+if(!Array.isArray(S.cols))S.cols=[];
+if(!S.aoSeeded){S.aoSeeded=true;if(!S.cols.some(c=>c.cat==='fic'&&c.name==='AO3'))S.cols.push({id:uid(),cat:'fic',name:'AO3'})}
 let saveT;
 function persist(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Не получилось сохранить: память браузера недоступна')}},150)}
 addEventListener('pagehide',()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}});
-const ui={cat:null,f:'all',q:''};
+const ui={cat:null,f:'all',q:'',col:'all'};
 
 /* ---------- слои (кнопка «назад» на Android) ---------- */
 const layers=[];let popRes=null;
@@ -193,17 +204,22 @@ const catChips=(sel,cls)=>CATS.map(c=>`<button class="chip ${cls}${c.id===sel?' 
 
 /* ---------- данные ---------- */
 const inCat=id=>S.items.filter(i=>i.cat===id);
-function addItem(cat,title,done=false,note=''){
+function addItem(cat,title,done=false,note='',col=''){
   title=String(title||'').trim();if(!title)return 'empty';
   const k=norm(title);
-  if(S.items.some(i=>i.cat===cat&&norm(i.title)===k))return 'dup';
-  S.items.push({id:uid(),cat,title,note,done,ts:Date.now()});return 'ok';
+  if(S.items.some(i=>i.cat===cat&&(i.col||'')===col&&norm(i.title)===k))return 'dup';
+  S.items.push({id:uid(),cat,col,title,note,done,ts:Date.now()});return 'ok';
 }
-function addMany(cat,text){
+function addMany(cat,text,col){
   let n=0,d=0;
-  for(const l of parseLines(text)){const r=addItem(cat,l.title,l.done);if(r==='ok')n++;else if(r==='dup')d++}
+  for(const l of parseLines(text)){const r=addItem(cat,l.title,l.done,'',col||'');if(r==='ok')n++;else if(r==='dup')d++}
   persist();return {n,d};
 }
+const colsOf=cat=>S.cols.filter(c=>c.cat===cat);
+const colName=id=>{const c=S.cols.find(x=>x.id===id);return c?c.name:''};
+const colMatch=i=>ui.col==='all'||(ui.col==='none'?!i.col:i.col===ui.col);
+const curItems=()=>inCat(ui.cat).filter(colMatch);
+const addCol=()=>ui.col!=='all'&&ui.col!=='none'?ui.col:'';
 
 /* ---------- экраны ---------- */
 function viewHome(){
@@ -211,9 +227,9 @@ function viewHome(){
   let h=`<input class="search" id="q" type="search" placeholder="Найти название во всех списках…" value="${esc(ui.q)}"><div id="home">${homeBody()}</div>`;
   return h;
 }
-function rowHtml(i,showCat){
+function rowHtml(i,showCat,showCol){
   const c=catOf(i.cat);
-  return `<div class="r${i.done?' done':''}" data-id="${i.id}"><button class="ck" data-act="tog" aria-label="Отметить"><span>${CHECK}</span></button><button class="tx" data-act="edit"><span class="t">${esc(i.title)}</span>${i.note?`<small>${esc(i.note)}</small>`:''}</button>${showCat?`<span class="cat"><i style="background:${c.c}"></i>${c.n}</span>`:''}</div>`;
+  return `<div class="r${i.done?' done':''}" data-id="${i.id}"><button class="ck" data-act="tog" aria-label="Отметить"><span>${CHECK}</span></button><button class="tx" data-act="edit"><span class="t">${esc(i.title)}</span>${i.note?`<small>${esc(i.note)}</small>`:''}</button>${showCat?`<span class="cat"><i style="background:${c.c}"></i>${c.n}${i.col?' · '+esc(colName(i.col)):''}</span>`:(showCol&&i.col?`<span class="cat">${esc(colName(i.col))}</span>`:'')}</div>`;
 }
 function homeBody(){
   const q=norm(ui.q);
@@ -228,15 +244,24 @@ function homeBody(){
 }
 function catBody(){
   const c=catOf(ui.cat),all=inCat(c.id);
-  const g=all.filter(i=>ui.f==='all'||(ui.f==='todo'?!i.done:i.done));
-  const done=all.filter(i=>i.done).length;
-  if(!all.length)return `<div class="empty"><img src="icon-192.png" alt=""><b>Тут пока пусто</b>Впиши название внизу или вставь целый список из заметок.<div style="margin-top:14px"><button class="btn pri" data-act="paste">Вставить список</button></div></div>`;
-  return `<div class="list">${g.map(i=>rowHtml(i,false)).join('')||'<div class="empty">Тут ничего нет</div>'}</div>`;
+  const sub=all.filter(colMatch);
+  const g=sub.filter(i=>ui.f==='all'||(ui.f==='todo'?!i.done:i.done));
+  if(!sub.length)return `<div class="empty"><img src="icon-192.png" alt=""><b>Тут пока пусто</b>Впиши название внизу или вставь целый список из заметок.<div style="margin-top:14px"><button class="btn pri" data-act="paste">Вставить список</button></div></div>`;
+  return `<div class="list">${g.map(i=>rowHtml(i,false,ui.col==='all')).join('')||'<div class="empty">Тут ничего нет</div>'}</div>`;
 }
 function viewCat(){
-  const c=catOf(ui.cat),all=inCat(c.id),done=all.filter(i=>i.done).length;
-  return `<div class="bar"><button class="ib" data-act="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><div class="ttl"><b>${c.n}</b><span>осталось ${all.length-done} из ${all.length}</span></div><button class="ib" data-act="paste" aria-label="Вставить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h6"/></svg></button><button class="ib" data-act="cmenu" aria-label="Действия"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></div>
-  <div class="chips"><button class="chip${ui.f==='all'?' on':''}" data-act="flt" data-f="all">Все <em>${all.length}</em></button><button class="chip${ui.f==='todo'?' on':''}" data-act="flt" data-f="todo">Ждут <em>${all.length-done}</em></button><button class="chip${ui.f==='done'?' on':''}" data-act="flt" data-f="done">Готово <em>${done}</em></button></div>
+  const c=catOf(ui.cat),all=inCat(c.id),cs=colsOf(c.id);
+  if(ui.col!=='all'&&ui.col!=='none'&&!cs.some(x=>x.id===ui.col))ui.col='all';
+  const sub=all.filter(colMatch),done=sub.filter(i=>i.done).length;
+  const ttl=ui.col==='all'?c.n:(ui.col==='none'?c.n+' · без сборника':c.n+' · '+colName(ui.col));
+  const cnt=f=>all.filter(i=>f(i)).length;
+  const colChips=`<button class="chip${ui.col==='all'?' on':''}" data-act="colsel" data-k="all">Все <em>${all.length}</em></button>`+
+    cs.map(x=>`<button class="chip${ui.col===x.id?' on':''}" data-act="colsel" data-k="${x.id}">${esc(x.name)} <em>${cnt(i=>i.col===x.id)}</em></button>`).join('')+
+    (cs.length&&all.some(i=>!i.col||!cs.some(x=>x.id===i.col))?`<button class="chip${ui.col==='none'?' on':''}" data-act="colsel" data-k="none">Без сборника <em>${cnt(i=>!i.col||!cs.some(x=>x.id===i.col))}</em></button>`:'')+
+    `<button class="chip add" data-act="colnew">+ Сборник</button>`;
+  return `<div class="bar"><button class="ib" data-act="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><div class="ttl"><b>${esc(ttl)}</b><span>осталось ${sub.length-done} из ${sub.length}</span></div><button class="ib" data-act="paste" aria-label="Вставить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h6"/></svg></button><button class="ib" data-act="cmenu" aria-label="Действия"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></div>
+  <div class="chips colrow">${colChips}</div>
+  <div class="chips"><button class="chip${ui.f==='all'?' on':''}" data-act="flt" data-f="all">Все <em>${sub.length}</em></button><button class="chip${ui.f==='todo'?' on':''}" data-act="flt" data-f="todo">Ждут <em>${sub.length-done}</em></button><button class="chip${ui.f==='done'?' on':''}" data-act="flt" data-f="done">Готово <em>${done}</em></button></div>
   <div id="cat">${catBody()}</div>`;
 }
 function render(){
@@ -245,15 +270,13 @@ function render(){
   m.classList.toggle('hasadd',!!ui.cat);
   let bar=$('#addbar');
   if(ui.cat&&!bar){bar=document.createElement('form');bar.id='addbar';bar.className='addbar';bar.innerHTML='<input id="newt" placeholder="Новое название…" autocomplete="off" enterkeyhint="done"><button class="btn pri" type="submit" aria-label="Добавить">+</button>';document.body.appendChild(bar);
-    bar.onsubmit=e=>{e.preventDefault();const i=$('#newt');const r=addItem(ui.cat,i.value);if(r==='dup')toast('Это уже есть в списке');else if(r==='ok'){persist();i.value='';render();const mm=$('#main');mm.scrollTop=mm.scrollHeight;$('#newt').focus()}}}
+    bar.onsubmit=e=>{e.preventDefault();const i=$('#newt');const r=addItem(ui.cat,i.value,false,'',addCol());if(r==='dup')toast('Это уже есть в списке');else if(r==='ok'){persist();i.value='';render();const mm=$('#main');mm.scrollTop=mm.scrollHeight;$('#newt').focus()}}}
   if(!ui.cat&&bar)bar.remove();
+  const nt=$('#newt');if(nt)nt.placeholder=addCol()?'Новое в «'+colName(addCol())+'»…':'Новое название…';
   m.scrollTop=st;
 }
 function refreshLists(){ // без потери фокуса в поле поиска
-  if(ui.cat){const m=$('#main'),st=m.scrollTop;$('#cat').innerHTML=catBody();const c=catOf(ui.cat),all=inCat(c.id),d=all.filter(i=>i.done).length;
-    m.querySelector('.ttl span').textContent=`осталось ${all.length-d} из ${all.length}`;
-    m.querySelectorAll('[data-act=flt]').forEach(b=>{const f=b.dataset.f;b.classList.toggle('on',ui.f===f);b.querySelector('em').textContent=f==='all'?all.length:f==='todo'?all.length-d:d});m.scrollTop=st}
-  else $('#home').innerHTML=homeBody();
+  if(ui.cat)render();else $('#home').innerHTML=homeBody();
 }
 
 /* ---------- окна ---------- */
@@ -267,14 +290,18 @@ function confirmSheet(text,ok,cb){
 }
 function editSheet(id){
   const it=S.items.find(x=>x.id===id);if(!it)return;
-  let cat=it.cat;
-  sheet(`<h3>Название</h3><input class="field" id="eT" value="${esc(it.title)}"><div class="lbl">Заметка (серия, глава, где смотреть)</div><input class="field" id="eN" value="${esc(it.note||'')}" placeholder="например: 8 серий"><div class="lbl">Раздел</div><div class="cats" id="eC">${catChips(cat,'ec')}</div>
+  let cat=it.cat,col=it.col||'';
+  sheet(`<h3>Название</h3><input class="field" id="eT" value="${esc(it.title)}"><div class="lbl">Заметка (серия, глава, где смотреть)</div><input class="field" id="eN" value="${esc(it.note||'')}" placeholder="например: 8 серий"><div class="lbl">Раздел</div><div class="cats" id="eC">${catChips(cat,'ec')}</div><div class="lbl" id="eColL">Сборник</div><div class="cats" id="eCol"></div>
   <div class="row"><button class="btn" data-act="eup">↑ Выше</button><button class="btn" data-act="edn">↓ Ниже</button></div>
   <div class="row"><button class="btn dng" id="eDel">Удалить</button><button class="btn pri" id="eOk">Готово</button></div>`);
-  $('#eC').onclick=e=>{const b=e.target.closest('.ec');if(!b)return;cat=b.dataset.c;$('#eC').querySelectorAll('.ec').forEach(x=>x.classList.toggle('on',x===b))};
+  const drawCols=()=>{const cs=colsOf(cat);$('#eColL').hidden=$('#eCol').hidden=!cs.length;
+    $('#eCol').innerHTML=`<button class="chip ecl${!col?' on':''}" data-k="">Без сборника</button>`+cs.map(x=>`<button class="chip ecl${col===x.id?' on':''}" data-k="${x.id}">${esc(x.name)}</button>`).join('')};
+  drawCols();
+  $('#eC').onclick=e=>{const b=e.target.closest('.ec');if(!b)return;cat=b.dataset.c;if(cat!==it.cat)col='';else col=it.col||'';$('#eC').querySelectorAll('.ec').forEach(x=>x.classList.toggle('on',x===b));drawCols()};
+  $('#eCol').onclick=e=>{const b=e.target.closest('.ecl');if(!b)return;col=b.dataset.k;drawCols()};
   $('#eOk').onclick=async()=>{
     const t=$('#eT').value.trim();if(!t){toast('Впиши название');return}
-    it.title=t;it.note=$('#eN').value.trim();
+    it.title=t;it.note=$('#eN').value.trim();it.col=col;
     if(cat!==it.cat){it.cat=cat;const i=S.items.indexOf(it);S.items.splice(i,1);S.items.push(it)}
     persist();await back();refreshLists();if(ui.cat&&cat!==ui.cat)toast('Перенесено: '+catOf(cat).n)};
   $('#eDel').onclick=async()=>{const i=S.items.indexOf(it);S.items.splice(i,1);persist();await back();refreshLists();
@@ -284,8 +311,8 @@ function editSheet(id){
 let sheetMove=()=>{};
 function pasteSheet(){
   const c=catOf(ui.cat);
-  sheet(`<h3>Вставить список: ${c.n}</h3><div class="lbl">Каждая строка станет отдельным названием. Номера, точки и галочки из заметок можно не убирать.</div><textarea class="field" id="pT" placeholder="Трижды подумай, дорогая&#10;Дарую ей власть над собой&#10;Мёбиус"></textarea><div class="row"><button class="btn" data-act="shclose">Отмена</button><button class="btn pri" id="pOk">Добавить</button></div>`);
-  $('#pOk').onclick=async()=>{const r=addMany(ui.cat,$('#pT').value);await back();render();toast(r.n?`Добавлено: ${r.n}`+(r.d?`, повторов пропущено: ${r.d}`:''):(r.d?'Все эти названия уже есть':'Нечего добавлять'))};
+  sheet(`<h3>Вставить список: ${esc(c.n+(addCol()?' · '+colName(addCol()):''))}</h3><div class="lbl">Каждая строка станет отдельным названием. Номера, точки и галочки из заметок можно не убирать.</div><textarea class="field" id="pT" placeholder="Трижды подумай, дорогая&#10;Дарую ей власть над собой&#10;Мёбиус"></textarea><div class="row"><button class="btn" data-act="shclose">Отмена</button><button class="btn pri" id="pOk">Добавить</button></div>`);
+  $('#pOk').onclick=async()=>{const r=addMany(ui.cat,$('#pT').value,addCol());await back();render();toast(r.n?`Добавлено: ${r.n}`+(r.d?`, повторов пропущено: ${r.d}`:''):(r.d?'Все эти названия уже есть':'Нечего добавлять'))};
 }
 
 /* ---------- старые скриншоты ---------- */
@@ -326,8 +353,19 @@ function wipeLegacy(){
 
 /* ---------- действия ---------- */
 const acts={
-  open:b=>{ui.cat=b.dataset.c;ui.f='all';ui.q='';render();$('#main').scrollTop=0;layer(()=>{ui.cat=null;render()})},
+  open:b=>{ui.cat=b.dataset.c;ui.f='all';ui.q='';ui.col='all';render();$('#main').scrollTop=0;layer(()=>{ui.cat=null;render()})},
   back:()=>back(),
+  colsel:b=>{ui.col=b.dataset.k;render()},
+  colnew:()=>{sheet(`<h3>Новый сборник</h3><div class="lbl">${esc(catOf(ui.cat).n)}: например, название фэндома</div><input class="field" id="cN" placeholder="Название сборника" autocomplete="off"><div class="row"><button class="btn" data-act="shclose">Отмена</button><button class="btn pri" id="cOk">Создать</button></div>`);
+    $('#cN').focus();
+    $('#cOk').onclick=async()=>{const n=$('#cN').value.trim();if(!n){toast('Впиши название');return}
+      if(colsOf(ui.cat).some(x=>norm(x.name)===norm(n))){toast('Такой сборник уже есть');return}
+      const c={id:uid(),cat:ui.cat,name:n};S.cols.push(c);persist();await back();ui.col=c.id;render()}},
+  colren:async()=>{const c=S.cols.find(x=>x.id===ui.col);if(!c)return;await back();
+    sheet(`<h3>Переименовать сборник</h3><input class="field" id="cN" value="${esc(c.name)}"><div class="row"><button class="btn" data-act="shclose">Отмена</button><button class="btn pri" id="cOk">Готово</button></div>`);
+    $('#cOk').onclick=async()=>{const n=$('#cN').value.trim();if(!n){toast('Впиши название');return}c.name=n;persist();await back();render()}},
+  coldel:async()=>{const c=S.cols.find(x=>x.id===ui.col);if(!c)return;await back();
+    confirmSheet(`Удалить сборник «${c.name}»? Названия останутся в разделе.`,'Удалить',()=>{S.items.forEach(i=>{if(i.col===c.id)i.col=''});S.cols=S.cols.filter(x=>x!==c);ui.col='all';persist();render()})},
   flt:b=>{ui.f=b.dataset.f;refreshLists()},
   tog:b=>{const id=b.closest('.r').dataset.id,it=S.items.find(x=>x.id===id);if(!it)return;it.done=!it.done;persist();
     b.closest('.r').classList.toggle('done',it.done);
@@ -337,21 +375,22 @@ const acts={
   paste:()=>pasteSheet(),
   shclose:()=>back(),
   cmenu:()=>{const c=catOf(ui.cat);sheet(`<h3>${c.n}</h3>
+    ${addCol()?'<button class="btn menu" data-act="colren">Переименовать сборник</button><button class="btn menu dng" data-act="coldel">Удалить сборник</button>':''}
     <button class="btn menu" data-act="ccopy">Копировать список</button>
     <button class="btn menu" data-act="cshare">Отправить список</button>
     <button class="btn menu" data-act="cdone">Отмеченные вниз</button>
     <button class="btn menu" data-act="cabc">По алфавиту</button>
     <button class="btn menu" data-act="cuncheck">Снять все отметки</button>
     <button class="btn menu dng" data-act="cdel">Удалить отмеченные</button>`)},
-  ccopy:async()=>{await back();toast(await copyText(listText(inCat(ui.cat),null,true))?'Список скопирован':'Не получилось скопировать')},
-  cshare:async()=>{await back();const t=listText(inCat(ui.cat),null,true);
+  ccopy:async()=>{await back();toast(await copyText(listText(curItems(),null,true,S.cols))?'Список скопирован':'Не получилось скопировать')},
+  cshare:async()=>{await back();const t=listText(curItems(),null,true,S.cols);
     try{if(navigator.share){await navigator.share({title:catOf(ui.cat).n,text:t});return}}catch(e){if(e&&e.name==='AbortError')return}
     toast(await copyText(t)?'Список скопирован':'Не получилось отправить')},
-  cdone:async()=>{await back();const g=inCat(ui.cat);const rest=S.items.filter(i=>i.cat!==ui.cat);S.items=[...rest,...g.filter(i=>!i.done),...g.filter(i=>i.done)];persist();refreshLists()},
-  cabc:async()=>{await back();const g=inCat(ui.cat).sort((a,b)=>a.title.localeCompare(b.title,'ru'));S.items=[...S.items.filter(i=>i.cat!==ui.cat),...g];persist();refreshLists()},
-  cuncheck:async()=>{await back();inCat(ui.cat).forEach(i=>i.done=false);persist();refreshLists()},
-  cdel:async()=>{await back();const n=inCat(ui.cat).filter(i=>i.done).length;if(!n){toast('Отмеченных нет');return}
-    confirmSheet(`Удалить отмеченные: ${n}?`,'Удалить',()=>{S.items=S.items.filter(i=>!(i.cat===ui.cat&&i.done));persist();refreshLists()})},
+  cdone:async()=>{await back();const g=curItems();const rest=S.items.filter(i=>!g.includes(i));S.items=[...rest,...g.filter(i=>!i.done),...g.filter(i=>i.done)];persist();refreshLists()},
+  cabc:async()=>{await back();const g=curItems().sort((a,b)=>a.title.localeCompare(b.title,'ru'));S.items=[...S.items.filter(i=>!g.includes(i)),...g];persist();refreshLists()},
+  cuncheck:async()=>{await back();curItems().forEach(i=>i.done=false);persist();refreshLists()},
+  cdel:async()=>{await back();const n=curItems().filter(i=>i.done).length;if(!n){toast('Отмеченных нет');return}
+    confirmSheet(`Удалить отмеченные: ${n}?`,'Удалить',()=>{const dl=curItems().filter(i=>i.done);S.items=S.items.filter(i=>!dl.includes(i));persist();refreshLists()})},
   menu:()=>sheet(`<h3>Меню</h3>
     <button class="btn menu" data-act="mcopy">Копировать все списки</button>
     <button class="btn menu" data-act="mtxt">Скачать все списки (.txt)</button>
@@ -360,9 +399,9 @@ const acts={
     <button class="btn menu" data-act="mfont">Шрифт: ${S.hand?'рукописный → обычный':'обычный → рукописный'}</button>
     <button class="btn menu" data-act="mleg">Забрать названия из старых скриншотов</button>
     <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button>`),
-  mcopy:async()=>{await back();const t=listText(S.items,null,true);if(!t){toast('Списки пусты');return}toast(await copyText(t)?'Все списки скопированы':'Не получилось скопировать')},
-  mtxt:async()=>{await back();const t=listText(S.items,null,true);if(!t){toast('Списки пусты');return}download('lisi-spiski.txt','text/plain;charset=utf-8',t);toast('Файл сохранён')},
-  mbak:async()=>{await back();download('lisi-spiski-kopiya.json','application/json',JSON.stringify({app:'lis-lists',v:1,items:S.items}));toast('Копия сохранена')},
+  mcopy:async()=>{await back();const t=listText(S.items,null,true,S.cols);if(!t){toast('Списки пусты');return}toast(await copyText(t)?'Все списки скопированы':'Не получилось скопировать')},
+  mtxt:async()=>{await back();const t=listText(S.items,null,true,S.cols);if(!t){toast('Списки пусты');return}download('lisi-spiski.txt','text/plain;charset=utf-8',t);toast('Файл сохранён')},
+  mbak:async()=>{await back();download('lisi-spiski-kopiya.json','application/json',JSON.stringify({app:'lis-lists',v:2,cols:S.cols,items:S.items}));toast('Копия сохранена')},
   mres:async()=>{await back();$('#restore').click()},
   mfont:async()=>{await back();S.hand=!S.hand;document.body.classList.toggle('hand',S.hand);persist()},
   mleg:async()=>{await back();offerLegacy(true)},
@@ -378,7 +417,9 @@ document.addEventListener('input',e=>{
 $('#restore').addEventListener('change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const d=JSON.parse(await f.text());if(!d||!Array.isArray(d.items))throw 0;
-    let n=0;for(const i of d.items){if(!i||!CATS.some(c=>c.id===i.cat))continue;if(addItem(i.cat,i.title,!!i.done,i.note||'')==='ok')n++}
+    const map={};
+    for(const c of (d.cols||[])){if(!c||!c.name||!CATS.some(x=>x.id===c.cat))continue;let e=S.cols.find(x=>x.cat===c.cat&&norm(x.name)===norm(c.name));if(!e){e={id:uid(),cat:c.cat,name:c.name};S.cols.push(e)}map[c.id]=e.id}
+    let n=0;for(const i of d.items){if(!i||!CATS.some(c=>c.id===i.cat))continue;if(addItem(i.cat,i.title,!!i.done,i.note||'',map[i.col]||'')==='ok')n++}
     persist();render();toast('Из копии добавлено: '+n)}catch(err){toast('Это не похоже на копию списков')}
 });
 
@@ -389,6 +430,7 @@ addEventListener('appinstalled',()=>{$('#inst').hidden=true;deferredInstall=null
 $('#instBtn').onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice}catch(e){}deferredInstall=null;$('#inst').hidden=true};
 
 /* ---------- запуск ---------- */
+try{history.replaceState({d:0},'')}catch(e){}
 document.body.classList.toggle('hand',!!S.hand);
 render();
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
