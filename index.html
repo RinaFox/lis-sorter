@@ -167,9 +167,16 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const catOf=id=>CATS.find(c=>c.id===id)||CATS[0];
 const KEY='lis_lists_v1';
 let S={items:[],cols:[],hand:true};
-try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.items))S=Object.assign(S,r)}catch(e){}
+let had=false;
+try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.items)){S=Object.assign(S,r);had=true}}catch(e){}
 if(!Array.isArray(S.cols))S.cols=[];
-if(!S.aoSeeded){S.aoSeeded=true;if(!S.cols.some(c=>c.cat==='fic'&&c.name==='AO3'))S.cols.push({id:uid(),cat:'fic',name:'AO3'})}
+if(S.ao3===undefined)S.ao3=had;
+S.cols.forEach(c=>{if(c.cat==='fic'&&c.name==='AO3'&&c.ao3===undefined)c.ao3=true});
+function ensureAo3(){if(S.ao3&&!S.cols.some(c=>c.ao3))S.cols.push({id:uid(),cat:'fic',name:'AO3',ao3:true})}
+ensureAo3();
+const ao3Id=()=>{const c=S.cols.find(x=>x.ao3);return c?c.id:''};
+const hiddenItem=i=>!S.ao3&&!!i.col&&i.col===ao3Id();
+const vis=()=>S.items.filter(i=>!hiddenItem(i));
 let saveT;
 function persist(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Не получилось сохранить: память браузера недоступна')}},150)}
 addEventListener('pagehide',()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}});
@@ -203,7 +210,7 @@ const CHECK='<svg viewBox="0 0 24 24" fill="none" stroke-width="3.2" stroke-line
 const catChips=(sel,cls)=>CATS.map(c=>`<button class="chip ${cls}${c.id===sel?' on':''}" data-c="${c.id}"><i style="background:${c.c}"></i>${c.n}</button>`).join('');
 
 /* ---------- данные ---------- */
-const inCat=id=>S.items.filter(i=>i.cat===id);
+const inCat=id=>vis().filter(i=>i.cat===id);
 function addItem(cat,title,done=false,note='',col=''){
   title=String(title||'').trim();if(!title)return 'empty';
   const k=norm(title);
@@ -215,7 +222,7 @@ function addMany(cat,text,col){
   for(const l of parseLines(text)){const r=addItem(cat,l.title,l.done,'',col||'');if(r==='ok')n++;else if(r==='dup')d++}
   persist();return {n,d};
 }
-const colsOf=cat=>S.cols.filter(c=>c.cat===cat);
+const colsOf=cat=>S.cols.filter(c=>c.cat===cat&&(S.ao3||!c.ao3));
 const colName=id=>{const c=S.cols.find(x=>x.id===id);return c?c.name:''};
 const colMatch=i=>ui.col==='all'||(ui.col==='none'?!i.col:i.col===ui.col);
 const curItems=()=>inCat(ui.cat).filter(colMatch);
@@ -234,7 +241,7 @@ function rowHtml(i,showCat,showCol){
 function homeBody(){
   const q=norm(ui.q);
   if(q){
-    const res=S.items.filter(i=>norm(i.title).includes(q)||norm(i.note).includes(q));
+    const res=vis().filter(i=>norm(i.title).includes(q)||norm(i.note).includes(q));
     return res.length?`<div class="list">${res.map(i=>rowHtml(i,true)).join('')}</div>`:`<div class="empty"><b>Ничего не нашлось</b>Такого названия нет ни в одном списке.</div>`;
   }
   return `<div class="cards">${CATS.map(c=>{
@@ -375,7 +382,7 @@ const acts={
   paste:()=>pasteSheet(),
   shclose:()=>back(),
   cmenu:()=>{const c=catOf(ui.cat);sheet(`<h3>${c.n}</h3>
-    ${addCol()?'<button class="btn menu" data-act="colren">Переименовать сборник</button><button class="btn menu dng" data-act="coldel">Удалить сборник</button>':''}
+    ${addCol()&&addCol()!==ao3Id()?'<button class="btn menu" data-act="colren">Переименовать сборник</button><button class="btn menu dng" data-act="coldel">Удалить сборник</button>':''}
     <button class="btn menu" data-act="ccopy">Копировать список</button>
     <button class="btn menu" data-act="cshare">Отправить список</button>
     <button class="btn menu" data-act="cdone">Отмеченные вниз</button>
@@ -396,13 +403,16 @@ const acts={
     <button class="btn menu" data-act="mtxt">Скачать все списки (.txt)</button>
     <button class="btn menu" data-act="mbak">Сохранить резервную копию (.json)</button>
     <button class="btn menu" data-act="mres">Загрузить резервную копию</button>
+    <button class="btn menu" data-act="mao3">AO3: ${S.ao3?'включено → выключить':'выключено → включить'}</button>
     <button class="btn menu" data-act="mfont">Шрифт: ${S.hand?'рукописный → обычный':'обычный → рукописный'}</button>
     <button class="btn menu" data-act="mleg">Забрать названия из старых скриншотов</button>
     <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button>`),
-  mcopy:async()=>{await back();const t=listText(S.items,null,true,S.cols);if(!t){toast('Списки пусты');return}toast(await copyText(t)?'Все списки скопированы':'Не получилось скопировать')},
-  mtxt:async()=>{await back();const t=listText(S.items,null,true,S.cols);if(!t){toast('Списки пусты');return}download('lisi-spiski.txt','text/plain;charset=utf-8',t);toast('Файл сохранён')},
+  mcopy:async()=>{await back();const t=listText(vis(),null,true,S.cols);if(!t){toast('Списки пусты');return}toast(await copyText(t)?'Все списки скопированы':'Не получилось скопировать')},
+  mtxt:async()=>{await back();const t=listText(vis(),null,true,S.cols);if(!t){toast('Списки пусты');return}download('lisi-spiski.txt','text/plain;charset=utf-8',t);toast('Файл сохранён')},
   mbak:async()=>{await back();download('lisi-spiski-kopiya.json','application/json',JSON.stringify({app:'lis-lists',v:2,cols:S.cols,items:S.items}));toast('Копия сохранена')},
   mres:async()=>{await back();$('#restore').click()},
+  mao3:async()=>{await back();S.ao3=!S.ao3;ensureAo3();if(!S.ao3&&ui.col===ao3Id())ui.col='all';persist();render();
+    toast(S.ao3?'AO3 включён: сборник во «Фанфиках»':'AO3 выключен и скрыт. Данные сохранены.')},
   mfont:async()=>{await back();S.hand=!S.hand;document.body.classList.toggle('hand',S.hand);persist()},
   mleg:async()=>{await back();offerLegacy(true)},
   mwipeleg:async()=>{await back();wipeLegacy()}
@@ -418,7 +428,7 @@ $('#restore').addEventListener('change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const d=JSON.parse(await f.text());if(!d||!Array.isArray(d.items))throw 0;
     const map={};
-    for(const c of (d.cols||[])){if(!c||!c.name||!CATS.some(x=>x.id===c.cat))continue;let e=S.cols.find(x=>x.cat===c.cat&&norm(x.name)===norm(c.name));if(!e){e={id:uid(),cat:c.cat,name:c.name};S.cols.push(e)}map[c.id]=e.id}
+    for(const c of (d.cols||[])){if(!c||!c.name||!CATS.some(x=>x.id===c.cat))continue;let e=S.cols.find(x=>x.cat===c.cat&&norm(x.name)===norm(c.name));if(!e){e={id:uid(),cat:c.cat,name:c.name,ao3:!!c.ao3};S.cols.push(e)}map[c.id]=e.id}
     let n=0;for(const i of d.items){if(!i||!CATS.some(c=>c.id===i.cat))continue;if(addItem(i.cat,i.title,!!i.done,i.note||'',map[i.col]||'')==='ok')n++}
     persist();render();toast('Из копии добавлено: '+n)}catch(err){toast('Это не похоже на копию списков')}
 });
