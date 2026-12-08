@@ -1,27 +1,37 @@
 {
   "id": "./",
-  "name": "Лисья сортировочная",
-  "short_name": "Сортировочная",
-  "description": "Скриншоты про фанфики, аниме, дорамы, манхвы, фильмы и сериалы: читает название и раскладывает по сборникам",
+  "name": "Лисьи списки",
+  "short_name": "Списки",
+  "description": "Списки фанфиков, аниме, дорам, манхв, фильмов и сериалов с галочками",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0d0a0e",
-  "theme_color": "#0d0a0e",
-  "categories": ["utilities", "productivity"],
-  "icons": [
-    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-    {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "categories": [
+    "entertainment",
+    "productivity"
   ],
-  "share_target": {
-    "action": "./share",
-    "method": "POST",
-    "enctype": "multipart/form-data",
-    "params": {
-      "files": [{"name": "shots", "accept": ["image/*"]}]
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
-  }
+  ]
 }
