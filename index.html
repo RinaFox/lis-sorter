@@ -100,6 +100,8 @@ textarea.field{min-height:200px;resize:vertical}
 
 .chip.add{border-style:dashed;color:var(--a)}
 .colrow{padding-bottom:4px}
+.nw{color:var(--a);font-weight:600}
+.tip{font-size:13.5px;color:var(--mute);background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:11px 13px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -113,6 +115,7 @@ textarea.field{min-height:200px;resize:vertical}
 <main id="main"></main>
 <div id="sheet"></div>
 <div id="toast"></div>
+<input type="file" id="ao3file" accept=".json,application/json" hidden>
 <input type="file" id="restore" accept=".json,application/json" hidden>
 
 <script>
@@ -144,7 +147,7 @@ function parseLines(text){
 function listText(items,cats,withMarks,cols){
   cols=cols||[];
   const out=[];
-  const line=(i,k)=>(withMarks?(i.done?'☑ ':'☐ '):(k+1)+'. ')+i.title+(i.note?' — '+i.note:'');
+  const line=(i,k)=>(withMarks?(i.done?'☑ ':'☐ '):(k+1)+'. ')+i.title+(i.ao3?' — '+ao3Line(i.ao3):(i.note?' — '+i.note:''));
   for(const c of CATS){
     if(cats&&!cats.includes(c.id))continue;
     const g=items.filter(i=>i.cat===c.id);
@@ -158,6 +161,32 @@ function listText(items,cats,withMarks,cols){
     for(const gr of groups){out.push(gr.h+' ('+gr.items.length+')');gr.items.forEach((i,k)=>out.push(line(i,k)));out.push('')}
   }
   return out.join('\n').trim();
+}
+const AO3ST={reading:'Читаю',planned:'В планах',dropped:'Брошено',finished:'Дочитано'};
+function ao3New(a){
+  if(!a||a.paused||a.status==='planned'||a.status==='finished'||a.status==='dropped')return 0;
+  return Math.max(0,(a.published||0)-(a.furthest||0));
+}
+function ao3Line(a){
+  if(!a)return '';
+  const prog=!a.furthest?'':(a.expected&&a.expected!==a.published?'гл. '+a.furthest+', вышло '+(a.published||'?')+' из '+a.expected:'гл. '+a.furthest+' из '+(a.published||'?'));
+  return [AO3ST[a.status]||'',prog,a.author||''].filter(Boolean).join(' · ');
+}
+function parseAo3(raw,existing){
+  if(!raw||typeof raw!=='object'||!raw.works||typeof raw.works!=='object')throw new Error('Это не файл расширения AO3');
+  const out={put:[],drop:[]};
+  for(const id of Object.keys(raw.works)){
+    if(!/^\d+$/.test(id))continue;
+    const w=raw.works[id];if(!w||typeof w!=='object')continue;
+    const a={id,author:String(w.author||'').slice(0,100),
+      fandoms:Array.isArray(w.fandoms)?w.fandoms.filter(x=>typeof x==='string').slice(0,5).map(x=>x.slice(0,120)):[],
+      status:AO3ST[w.status]?w.status:'reading',furthest:+w.furthest||0,published:+w.published||0,expected:+w.expected||0,
+      paused:!!w.paused,url:'https://archiveofourown.org/works/'+id};
+    out.put.push({id,title:String(w.title||('Работа '+id)).slice(0,200),a,done:a.status==='finished'||a.status==='dropped'});
+  }
+  const tomb=raw.tombstones&&typeof raw.tombstones==='object'?raw.tombstones:{};
+  for(const id of Object.keys(tomb))if(/^\d+$/.test(id)&&!raw.works[id]&&existing.includes(id))out.drop.push(id);
+  return out;
 }
 //#LOGIC-END
 
@@ -236,12 +265,12 @@ function viewHome(){
 }
 function rowHtml(i,showCat,showCol){
   const c=catOf(i.cat);
-  return `<div class="r${i.done?' done':''}" data-id="${i.id}"><button class="ck" data-act="tog" aria-label="Отметить"><span>${CHECK}</span></button><button class="tx" data-act="edit"><span class="t">${esc(i.title)}</span>${i.note?`<small>${esc(i.note)}</small>`:''}</button>${showCat?`<span class="cat"><i style="background:${c.c}"></i>${c.n}${i.col?' · '+esc(colName(i.col)):''}</span>`:(showCol&&i.col?`<span class="cat">${esc(colName(i.col))}</span>`:'')}</div>`;
+  return `<div class="r${i.done?' done':''}" data-id="${i.id}"><button class="ck" data-act="tog" aria-label="Отметить"><span>${CHECK}</span></button><button class="tx" data-act="edit"><span class="t">${esc(i.title)}</span>${i.ao3?`<small>${esc(ao3Line(i.ao3))}${ao3New(i.ao3)?` <span class="nw">+${ao3New(i.ao3)} нов.</span>`:''}</small>`:(i.note?`<small>${esc(i.note)}</small>`:'')}</button>${showCat?`<span class="cat"><i style="background:${c.c}"></i>${c.n}${i.col?' · '+esc(colName(i.col)):''}</span>`:(showCol&&i.col?`<span class="cat">${esc(colName(i.col))}</span>`:'')}</div>`;
 }
 function homeBody(){
   const q=norm(ui.q);
   if(q){
-    const res=vis().filter(i=>norm(i.title).includes(q)||norm(i.note).includes(q));
+    const res=vis().filter(i=>norm(i.title).includes(q)||norm(i.note).includes(q)||(i.ao3&&norm(i.ao3.author+' '+(i.ao3.fandoms||[]).join(' ')).includes(q)));
     return res.length?`<div class="list">${res.map(i=>rowHtml(i,true)).join('')}</div>`:`<div class="empty"><b>Ничего не нашлось</b>Такого названия нет ни в одном списке.</div>`;
   }
   return `<div class="cards">${CATS.map(c=>{
@@ -268,6 +297,7 @@ function viewCat(){
     `<button class="chip add" data-act="colnew">+ Сборник</button>`;
   return `<div class="bar"><button class="ib" data-act="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><div class="ttl"><b>${esc(ttl)}</b><span>осталось ${sub.length-done} из ${sub.length}</span></div><button class="ib" data-act="paste" aria-label="Вставить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h6"/></svg></button><button class="ib" data-act="cmenu" aria-label="Действия"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></div>
   <div class="chips colrow">${colChips}</div>
+  ${S.ao3&&ui.col===ao3Id()?`<div class="tip" style="margin:0 0 10px;display:flex;gap:10px;align-items:center"><span style="flex:1">Список приходит из расширения AO3. ${S.ao3Sync?'Обновлено '+esc(fmtWhen(S.ao3Sync.at)):'Ещё не загружен.'}</span><button class="btn sm pri" data-act="ao3sheet">Обновить</button></div>`:''}
   <div class="chips"><button class="chip${ui.f==='all'?' on':''}" data-act="flt" data-f="all">Все <em>${sub.length}</em></button><button class="chip${ui.f==='todo'?' on':''}" data-act="flt" data-f="todo">Ждут <em>${sub.length-done}</em></button><button class="chip${ui.f==='done'?' on':''}" data-act="flt" data-f="done">Готово <em>${done}</em></button></div>
   <div id="cat">${catBody()}</div>`;
 }
@@ -311,8 +341,10 @@ function editSheet(id){
     it.title=t;it.note=$('#eN').value.trim();it.col=col;
     if(cat!==it.cat){it.cat=cat;const i=S.items.indexOf(it);S.items.splice(i,1);S.items.push(it)}
     persist();await back();refreshLists();if(ui.cat&&cat!==ui.cat)toast('Перенесено: '+catOf(cat).n)};
-  $('#eDel').onclick=async()=>{const i=S.items.indexOf(it);S.items.splice(i,1);persist();await back();refreshLists();
-    toast('Удалено','Вернуть',()=>{S.items.splice(Math.min(i,S.items.length),0,it);persist();refreshLists()})};
+  $('#eDel').onclick=async()=>{const i=S.items.indexOf(it);S.items.splice(i,1);
+    if(it.ao3){S.ao3Skip=S.ao3Skip||[];S.ao3Skip.push(it.ao3.id)}
+    persist();await back();refreshLists();
+    toast('Удалено','Вернуть',()=>{S.items.splice(Math.min(i,S.items.length),0,it);if(it.ao3)S.ao3Skip=(S.ao3Skip||[]).filter(x=>x!==it.ao3.id);persist();refreshLists()})};
   sheetMove=dir=>{const arr=S.items,i=arr.indexOf(it);let j=i+dir;while(j>=0&&j<arr.length&&arr[j].cat!==it.cat)j+=dir;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];persist();refreshLists()};
 }
 let sheetMove=()=>{};
@@ -374,7 +406,9 @@ const acts={
   coldel:async()=>{const c=S.cols.find(x=>x.id===ui.col);if(!c)return;await back();
     confirmSheet(`Удалить сборник «${c.name}»? Названия останутся в разделе.`,'Удалить',()=>{S.items.forEach(i=>{if(i.col===c.id)i.col=''});S.cols=S.cols.filter(x=>x!==c);ui.col='all';persist();render()})},
   flt:b=>{ui.f=b.dataset.f;refreshLists()},
-  tog:b=>{const id=b.closest('.r').dataset.id,it=S.items.find(x=>x.id===id);if(!it)return;it.done=!it.done;persist();
+  tog:b=>{const id=b.closest('.r').dataset.id,it=S.items.find(x=>x.id===id);if(!it)return;
+    if(it.ao3){toast('Статус работы AO3 меняется в расширении');return}
+    it.done=!it.done;persist();
     b.closest('.r').classList.toggle('done',it.done);
     if(ui.cat&&ui.f!=='all')setTimeout(refreshLists,260);else if(ui.cat)refreshLists()},
   edit:b=>editSheet(b.closest('.r').dataset.id),
@@ -404,6 +438,7 @@ const acts={
     <button class="btn menu" data-act="mbak">Сохранить резервную копию (.json)</button>
     <button class="btn menu" data-act="mres">Загрузить резервную копию</button>
     <button class="btn menu" data-act="mao3">AO3: ${S.ao3?'включено → выключить':'выключено → включить'}</button>
+    ${S.ao3?'<button class="btn menu" data-act="ao3sheet">AO3: обновление из расширения</button>':''}
     <button class="btn menu" data-act="mfont">Шрифт: ${S.hand?'рукописный → обычный':'обычный → рукописный'}</button>
     <button class="btn menu" data-act="mleg">Забрать названия из старых скриншотов</button>
     <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button>`),
@@ -429,8 +464,98 @@ $('#restore').addEventListener('change',async e=>{
   try{const d=JSON.parse(await f.text());if(!d||!Array.isArray(d.items))throw 0;
     const map={};
     for(const c of (d.cols||[])){if(!c||!c.name||!CATS.some(x=>x.id===c.cat))continue;let e=S.cols.find(x=>x.cat===c.cat&&norm(x.name)===norm(c.name));if(!e){e={id:uid(),cat:c.cat,name:c.name,ao3:!!c.ao3};S.cols.push(e)}map[c.id]=e.id}
-    let n=0;for(const i of d.items){if(!i||!CATS.some(c=>c.id===i.cat))continue;if(addItem(i.cat,i.title,!!i.done,i.note||'',map[i.col]||'')==='ok')n++}
+    let n=0;for(const i of d.items){if(!i||!CATS.some(c=>c.id===i.cat))continue;if(addItem(i.cat,i.title,!!i.done,i.note||'',map[i.col]||'')==='ok'){n++;if(i.ao3&&i.ao3.id)S.items[S.items.length-1].ao3=i.ao3}}
     persist();render();toast('Из копии добавлено: '+n)}catch(err){toast('Это не похоже на копию списков')}
+});
+
+/* ---------- AO3: импорт из расширения ---------- */
+const TG_RE=/^\d+:[A-Za-z0-9_-]+$/;
+const getTg=()=>{try{return JSON.parse(localStorage.getItem('lis_tg'))||{}}catch(e){return {}}};
+const setTg=v=>{try{localStorage.setItem('lis_tg',JSON.stringify(v))}catch(e){}};
+function importAo3(raw){
+  ensureAo3();
+  const colId=ao3Id();
+  const byId=new Map();S.items.forEach(i=>{if(i.ao3)byId.set(i.ao3.id,i)});
+  const r=parseAo3(raw,[...byId.keys()]);
+  let added=0,changed=0,removed=0;
+  for(const w of r.put){
+    const it=byId.get(w.id);
+    if(it){
+      const before=JSON.stringify([it.title,it.ao3,it.done]);
+      it.title=w.title;it.ao3=w.a;it.done=w.done;
+      if(JSON.stringify([it.title,it.ao3,it.done])!==before)changed++;
+    }else if(!(S.ao3Skip||[]).includes(w.id)){
+      S.items.push({id:uid(),cat:'fic',col:colId,title:w.title,note:'',done:w.done,ts:Date.now(),ao3:w.a});added++;
+    }
+  }
+  for(const id of r.drop){const it=byId.get(id);if(it){S.items.splice(S.items.indexOf(it),1);removed++}}
+  S.ao3Sync={at:Date.now(),works:r.put.length};
+  persist();
+  return {added,changed,removed,total:r.put.length};
+}
+async function tgGet(token,method,params){
+  const r=await fetch('https://api.telegram.org/bot'+token+'/'+method+'?'+new URLSearchParams(params));
+  return r.json();
+}
+async function pullTelegram(){
+  const tg=getTg();
+  if(!tg.token||!tg.chat)throw new Error('Сначала укажи токен и chat id');
+  try{
+    const j=await tgGet(tg.token,'getChat',{chat_id:tg.chat});
+    if(!j.ok)throw new Error(j.description||'Не удалось открыть чат');
+    const pm=j.result&&j.result.pinned_message;
+    if(!pm||!pm.document||pm.document.file_name!=='ao3-tracker-sync.json')throw new Error('В чате нет закреплённого файла. В расширении нажми «Синхронизировать сейчас».');
+    const f=await tgGet(tg.token,'getFile',{file_id:pm.document.file_id});
+    if(!f.ok)throw new Error(f.description||'Не удалось получить файл');
+    const fr=await fetch('https://api.telegram.org/file/bot'+tg.token+'/'+f.result.file_path);
+    if(!fr.ok)throw new Error('Не удалось скачать файл ('+fr.status+')');
+    return importAo3(await fr.json());
+  }catch(e){
+    if(e instanceof TypeError)throw new Error('Нет связи с Telegram. Проверь интернет или импортируй файл вручную.');
+    throw e;
+  }
+}
+let ao3Busy=false;
+async function ao3Refresh(silent){
+  if(ao3Busy)return;ao3Busy=true;
+  try{
+    const r=await pullTelegram();
+    render();
+    toast(r.added||r.changed||r.removed?`AO3 обновлён: новых ${r.added}, изменено ${r.changed}`+(r.removed?`, убрано ${r.removed}`:''):'AO3: изменений нет, работ '+r.total);
+  }catch(e){if(!silent)toast(e.message||'Не получилось обновить')}
+  finally{ao3Busy=false}
+}
+function maybeAutoAo3(){
+  const tg=getTg();
+  if(S.ao3&&tg.token&&tg.chat&&Date.now()-((S.ao3Sync&&S.ao3Sync.at)||0)>10*60*1000)ao3Refresh(true);
+}
+const fmtWhen=t=>new Date(t).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+function ao3Sheet(){
+  const tg=getTg(),sy=S.ao3Sync;
+  sheet(`<h3>AO3 и расширение</h3><div class="mute" style="font-size:13px;margin-bottom:6px">Последнее обновление: ${sy?esc(fmtWhen(sy.at))+', работ: '+sy.works:'ещё не было'}. Приложение только читает файл из Telegram, расширения от этого не страдают.</div>
+    <button class="btn menu" data-act="ao3pull">Обновить из Telegram сейчас</button>
+    <button class="btn menu" data-act="ao3file">Импортировать файл расширения</button>
+    <button class="btn menu" data-act="ao3tg">Настроить Telegram ${tg.token?'(настроено)':''}</button>`);
+}
+const sheetOpen=()=>$('#sheet').classList.contains('on');
+acts.ao3sheet=async()=>{if(sheetOpen())await back();ao3Sheet()};
+acts.ao3pull=async()=>{await back();const tg=getTg();if(!tg.token||!tg.chat){acts.ao3tg();return}toast('Обновляю…');ao3Refresh(false)};
+acts.ao3file=async()=>{await back();$('#ao3file').click()};
+acts.ao3tg=async()=>{
+  if(sheetOpen())await back();
+  const tg=getTg();
+  sheet(`<h3>Telegram-мост</h3><div class="lbl">Токен бота (тот же, что в расширении)</div><input class="field" id="tT" value="${esc(tg.token||'')}" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="lbl">Chat id</div><input class="field" id="tC" value="${esc(tg.chat||'')}" autocomplete="off" inputmode="numeric"><div class="mute" style="font-size:12.5px;margin-top:8px">Оба значения лежат в настройках расширения. Они хранятся только в браузере этого телефона.</div><div class="row"><button class="btn dng" id="tX">Убрать</button><button class="btn pri" id="tOk">Сохранить и обновить</button></div>`);
+  $('#tX').onclick=async()=>{setTg({});await back();toast('Telegram отключён')};
+  $('#tOk').onclick=async()=>{
+    const t=$('#tT').value.trim(),c=$('#tC').value.trim();
+    if(!TG_RE.test(t)){toast('Токен выглядит неправильно');return}
+    if(!c){toast('Впиши chat id');return}
+    setTg({token:t,chat:c});await back();toast('Обновляю…');ao3Refresh(false)};
+};
+$('#ao3file').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const r=importAo3(JSON.parse(await f.text()));render();toast(`Из файла: новых ${r.added}, изменено ${r.changed}`+(r.removed?`, убрано ${r.removed}`:''))}
+  catch(err){toast(err&&err.message&&/AO3/.test(err.message)?err.message:'Не получилось прочитать файл')}
 });
 
 /* ---------- установка на экран ---------- */
@@ -446,6 +571,8 @@ render();
 try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 try{if(!localStorage.getItem('ls2_legacy'))offerLegacy(false)}catch(e){}
+maybeAutoAo3();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)maybeAutoAo3()});
 </script>
 </body>
 </html>
