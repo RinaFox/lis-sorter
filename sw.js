@@ -1,5 +1,5 @@
 /* Лисьи списки: офлайн-кэш. */
-const V = 'lists-v8', EXT = 'sorter-ext';
+const V = 'lists-v9', EXT = 'sorter-ext';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

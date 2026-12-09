@@ -196,18 +196,20 @@ function parseAo3(raw,existing){
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const catOf=id=>CATS.find(c=>c.id===id)||CATS[0];
+const catOf=id=>id==='ao3'?AO3C:(CATS.find(c=>c.id===id)||CATS[0]);
 const KEY='lis_lists_v1';
 let S={items:[],cols:[],hand:true};
 let had=false;
 try{const r=JSON.parse(localStorage.getItem(KEY));if(r&&Array.isArray(r.items)){S=Object.assign(S,r);had=true}}catch(e){}
 if(!Array.isArray(S.cols))S.cols=[];
 if(S.ao3===undefined)S.ao3=had;
-S.cols.forEach(c=>{if(c.cat==='fic'&&c.name==='AO3'&&c.ao3===undefined)c.ao3=true});
-function ensureAo3(){if(S.ao3&&!S.cols.some(c=>c.ao3))S.cols.push({id:uid(),cat:'fic',name:'AO3',ao3:true})}
+const AO3C={id:'ao3',n:'AO3',c:'#8be04a'};
+function ensureAo3(){
+  S.items.forEach(i=>{if(i.ao3&&i.cat!=='ao3'){i.cat='ao3';i.col=''}});
+  if(S.cols.some(c=>c.ao3||(c.cat==='fic'&&c.name==='AO3'&&!S.items.some(i=>i.col===c.id))))S.cols=S.cols.filter(c=>!c.ao3&&!(c.cat==='fic'&&c.name==='AO3'&&!S.items.some(i=>i.col===c.id)));
+}
 ensureAo3();
-const ao3Id=()=>{const c=S.cols.find(x=>x.ao3);return c?c.id:''};
-const hiddenItem=i=>!S.ao3&&!!i.col&&i.col===ao3Id();
+const hiddenItem=i=>!S.ao3&&i.cat==='ao3';
 const vis=()=>S.items.filter(i=>!hiddenItem(i));
 let saveT;
 function persist(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Не получилось сохранить: память браузера недоступна')}},150)}
@@ -277,7 +279,7 @@ function homeBody(){
     const res=vis().filter(i=>norm(i.title).includes(q)||norm(i.note).includes(q)||(i.ao3&&norm(i.ao3.author+' '+(i.ao3.fandoms||[]).join(' ')).includes(q)));
     return res.length?`<div class="list">${res.map(i=>rowHtml(i,true)).join('')}</div>`:`<div class="empty"><b>Ничего не нашлось</b>Такого названия нет ни в одном списке.</div>`;
   }
-  return `<div class="cards">${CATS.map(c=>{
+  return `<div class="cards">${(S.ao3?[...CATS.slice(0,1),AO3C,...CATS.slice(1)]:CATS).map(c=>{
     const g=inCat(c.id),done=g.filter(i=>i.done).length,left=g.length-done;
     return `<button class="cc" data-act="open" data-c="${c.id}"><span class="nm"><i style="background:${c.c}"></i>${c.n}</span><span class="big">${left}<small>${g.length?'ждёт из '+g.length:'пусто'}</small></span><span class="pg"><b style="width:${g.length?done/g.length*100:0}%;background:${c.c}"></b></span></button>`}).join('')}</div>
   ${S.items.length?'':`<div class="empty" style="padding-top:26px"><b>Пока пусто</b>Открой любой раздел и добавь первое название. Если у тебя уже есть список в заметках, вставь его целиком кнопкой «Вставить список».</div>`}`;
@@ -291,7 +293,7 @@ function catBody(){
 }
 function viewCat(){
   const c=catOf(ui.cat),all=inCat(c.id),cs=colsOf(c.id);
-  const xcs=(S.ao3&&c.id==='fic'?(S.ao3cols||[]):[]);
+  const xcs=(S.ao3&&c.id==='ao3'?(S.ao3cols||[]):[]);
   if(ui.col!=='all'&&ui.col!=='none'&&!(isXc(ui.col)?xcs.includes(ui.col.slice(5)):cs.some(x=>x.id===ui.col)))ui.col='all';
   const sub=all.filter(colMatch),done=sub.filter(i=>i.done).length;
   const ttl=ui.col==='all'?c.n:(ui.col==='none'?c.n+' · без сборника':c.n+' · '+(isXc(ui.col)?ui.col.slice(5):colName(ui.col)));
@@ -300,14 +302,15 @@ function viewCat(){
     cs.map(x=>`<button class="chip${ui.col===x.id?' on':''}" data-act="colsel" data-k="${x.id}">${esc(x.name)} <em>${cnt(i=>i.col===x.id)}</em></button>`).join('')+
     xcs.map(n=>`<button class="chip${ui.col==='ao3c:'+n?' on':''}" data-act="colsel" data-k="${esc('ao3c:'+n)}">${esc(n)} <em>${cnt(i=>i.ao3&&(i.ao3.cols||[]).includes(n))}</em></button>`).join('')+
     (cs.length&&all.some(i=>!i.col||!cs.some(x=>x.id===i.col))?`<button class="chip${ui.col==='none'?' on':''}" data-act="colsel" data-k="none">Без сборника <em>${cnt(i=>!i.col||!cs.some(x=>x.id===i.col))}</em></button>`:'')+
-    `<button class="chip add" data-act="colnew">+ Сборник</button>`;
+    (c.id==='ao3'?'':`<button class="chip add" data-act="colnew">+ Сборник</button>`);
   return `<div class="bar"><button class="ib" data-act="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><div class="ttl"><b>${esc(ttl)}</b><span>осталось ${sub.length-done} из ${sub.length}</span></div><button class="ib" data-act="paste" aria-label="Вставить список"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h6"/></svg></button><button class="ib" data-act="cmenu" aria-label="Действия"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></div>
   <div class="chips colrow">${colChips}</div>
-  ${S.ao3&&(ui.col===ao3Id()||isXc(ui.col))?`<div class="tip" style="margin:0 0 10px;display:flex;gap:10px;align-items:center"><span style="flex:1">Список приходит из расширения AO3. ${S.ao3Sync?'Обновлено '+esc(fmtWhen(S.ao3Sync.at)):'Ещё не загружен.'}</span><button class="btn sm pri" data-act="ao3sheet">Обновить</button></div>`:''}
+  ${S.ao3&&c.id==='ao3'?`<div class="tip" style="margin:0 0 10px;display:flex;gap:10px;align-items:center"><span style="flex:1">Список приходит из расширения AO3. ${S.ao3Sync?'Обновлено '+esc(fmtWhen(S.ao3Sync.at)):'Ещё не загружен.'}</span><button class="btn sm pri" data-act="ao3sheet">Обновить</button></div>`:''}
   <div class="chips"><button class="chip${ui.f==='all'?' on':''}" data-act="flt" data-f="all">Все <em>${sub.length}</em></button><button class="chip${ui.f==='todo'?' on':''}" data-act="flt" data-f="todo">Ждут <em>${sub.length-done}</em></button><button class="chip${ui.f==='done'?' on':''}" data-act="flt" data-f="done">Готово <em>${done}</em></button></div>
   <div id="cat">${catBody()}</div>`;
 }
 function render(){
+  ensureAo3();
   const m=$('#main'),st=m.scrollTop;
   m.innerHTML=ui.cat?viewCat():viewHome();
   m.classList.toggle('hasadd',!!ui.cat);
@@ -422,7 +425,7 @@ const acts={
   paste:()=>pasteSheet(),
   shclose:()=>back(),
   cmenu:()=>{const c=catOf(ui.cat);sheet(`<h3>${c.n}</h3>
-    ${addCol()&&addCol()!==ao3Id()?'<button class="btn menu" data-act="colren">Переименовать сборник</button><button class="btn menu dng" data-act="coldel">Удалить сборник</button>':''}
+    ${addCol()?'<button class="btn menu" data-act="colren">Переименовать сборник</button><button class="btn menu dng" data-act="coldel">Удалить сборник</button>':''}
     <button class="btn menu" data-act="ccopy">Копировать список</button>
     <button class="btn menu" data-act="cshare">Отправить список</button>
     <button class="btn menu" data-act="cdone">Отмеченные вниз</button>
@@ -447,13 +450,13 @@ const acts={
     ${S.ao3?'<button class="btn menu" data-act="ao3sheet">AO3: обновление из расширения</button>':''}
     <button class="btn menu" data-act="mfont">Шрифт: ${S.hand?'рукописный → обычный':'обычный → рукописный'}</button>
     <button class="btn menu" data-act="mleg">Забрать названия из старых скриншотов</button>
-    <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button><div class="mute" style="font-size:12px;margin-top:12px;text-align:center">Версия приложения: 8</div>`),
+    <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button><div class="mute" style="font-size:12px;margin-top:12px;text-align:center">Версия приложения: 9</div>`),
   mcopy:async()=>{await back();const t=listText(vis(),null,true,S.cols);if(!t){toast('Списки пусты');return}toast(await copyText(t)?'Все списки скопированы':'Не получилось скопировать')},
   mtxt:async()=>{await back();const t=listText(vis(),null,true,S.cols);if(!t){toast('Списки пусты');return}download('lisi-spiski.txt','text/plain;charset=utf-8',t);toast('Файл сохранён')},
   mbak:async()=>{await back();download('lisi-spiski-kopiya.json','application/json',JSON.stringify({app:'lis-lists',v:2,cols:S.cols,items:S.items}));toast('Копия сохранена')},
   mres:async()=>{await back();$('#restore').click()},
-  mao3:async()=>{await back();S.ao3=!S.ao3;ensureAo3();if(!S.ao3&&ui.col===ao3Id())ui.col='all';persist();render();
-    toast(S.ao3?'AO3 включён: сборник во «Фанфиках»':'AO3 выключен и скрыт. Данные сохранены.')},
+  mao3:async()=>{await back();S.ao3=!S.ao3;ensureAo3();if(!S.ao3&&ui.cat==='ao3'){ui.cat=null}persist();render();
+    toast(S.ao3?'AO3 включён: отдельный раздел на главной':'AO3 выключен и скрыт. Данные сохранены.')},
   mfont:async()=>{await back();S.hand=!S.hand;document.body.classList.toggle('hand',S.hand);persist()},
   mleg:async()=>{await back();offerLegacy(true)},
   mwipeleg:async()=>{await back();wipeLegacy()}
@@ -480,7 +483,6 @@ const getTg=()=>{try{return JSON.parse(localStorage.getItem('lis_tg'))||{}}catch
 const setTg=v=>{try{localStorage.setItem('lis_tg',JSON.stringify(v))}catch(e){}};
 function importAo3(raw){
   ensureAo3();
-  const colId=ao3Id();
   const byId=new Map();S.items.forEach(i=>{if(i.ao3)byId.set(i.ao3.id,i)});
   const r=parseAo3(raw,[...byId.keys()]);
   let added=0,changed=0,removed=0;
@@ -491,7 +493,7 @@ function importAo3(raw){
       it.title=w.title;it.ao3=w.a;it.done=w.done;
       if(JSON.stringify([it.title,it.ao3,it.done])!==before)changed++;
     }else if(!(S.ao3Skip||[]).includes(w.id)){
-      S.items.push({id:uid(),cat:'fic',col:colId,title:w.title,note:'',done:w.done,ts:Date.now(),ao3:w.a});added++;
+      S.items.push({id:uid(),cat:'ao3',col:'',title:w.title,note:'',done:w.done,ts:Date.now(),ao3:w.a});added++;
     }
   }
   for(const id of r.drop){const it=byId.get(id);if(it){S.items.splice(S.items.indexOf(it),1);removed++}}
