@@ -447,7 +447,7 @@ const acts={
     ${S.ao3?'<button class="btn menu" data-act="ao3sheet">AO3: обновление из расширения</button>':''}
     <button class="btn menu" data-act="mfont">Шрифт: ${S.hand?'рукописный → обычный':'обычный → рукописный'}</button>
     <button class="btn menu" data-act="mleg">Забрать названия из старых скриншотов</button>
-    <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button><div class="mute" style="font-size:12px;margin-top:12px;text-align:center">Версия приложения: 7</div>`),
+    <button class="btn menu dng" data-act="mwipeleg">Удалить старые скриншоты с телефона</button><div class="mute" style="font-size:12px;margin-top:12px;text-align:center">Версия приложения: 8</div>`),
   mcopy:async()=>{await back();const t=listText(vis(),null,true,S.cols);if(!t){toast('Списки пусты');return}toast(await copyText(t)?'Все списки скопированы':'Не получилось скопировать')},
   mtxt:async()=>{await back();const t=listText(vis(),null,true,S.cols);if(!t){toast('Списки пусты');return}download('lisi-spiski.txt','text/plain;charset=utf-8',t);toast('Файл сохранён')},
   mbak:async()=>{await back();download('lisi-spiski-kopiya.json','application/json',JSON.stringify({app:'lis-lists',v:2,cols:S.cols,items:S.items}));toast('Копия сохранена')},
@@ -500,8 +500,9 @@ function importAo3(raw){
   persist();
   return {added,changed,removed,total:r.put.length};
 }
+const tgBase=()=>{const p=(getTg().proxy||'').replace(/\/+$/,'');return /^https:\/\/[^\s]+$/.test(p)?p:'https://api.telegram.org'};
 async function tgGet(token,method,params){
-  const r=await fetch('https://api.telegram.org/bot'+token+'/'+method+'?'+new URLSearchParams(params));
+  const r=await fetch(tgBase()+'/bot'+token+'/'+method+'?'+new URLSearchParams(params));
   return r.json();
 }
 async function pullTelegram(){
@@ -514,14 +515,14 @@ async function pullTelegram(){
     if(!pm||!pm.document||pm.document.file_name!=='ao3-tracker-sync.json')throw new Error('В чате нет закреплённого файла. В расширении нажми «Синхронизировать сейчас».');
     const f=await tgGet(tg.token,'getFile',{file_id:pm.document.file_id});
     if(!f.ok)throw new Error(f.description||'Не удалось получить файл');
-    const fr=await fetch('https://api.telegram.org/file/bot'+tg.token+'/'+f.result.file_path);
+    const fr=await fetch(tgBase()+'/file/bot'+tg.token+'/'+f.result.file_path);
     if(!fr.ok)throw new Error('Не удалось скачать файл ('+fr.status+')');
     return importAo3(await fr.json());
   }catch(e){
     if(e instanceof TypeError){
       let reach=false;
       try{await fetch('https://api.telegram.org/',{mode:'no-cors'});reach=true}catch(_){}
-      throw new Error(reach?'Браузер не разрешает приложению читать Telegram напрямую. Импортируй файл вручную: меню, AO3, «Импортировать файл».':'Нет связи с Telegram. Проверь интернет или импортируй файл вручную.');
+      throw new Error(reach?'Браузер не разрешает читать Telegram напрямую. Укажи адрес мостика в настройках Telegram или импортируй файл вручную.':'Нет связи с Telegram. Проверь интернет или импортируй файл вручную.');
     }
     throw e;
   }
@@ -556,13 +557,14 @@ acts.ao3file=async()=>{await back();$('#ao3file').click()};
 acts.ao3tg=async()=>{
   if(sheetOpen())await back();
   const tg=getTg();
-  sheet(`<h3>Telegram-мост</h3><div class="lbl">Токен бота (тот же, что в расширении)</div><input class="field" id="tT" value="${esc(tg.token||'')}" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="lbl">Chat id</div><input class="field" id="tC" value="${esc(tg.chat||'')}" autocomplete="off" inputmode="numeric"><div class="mute" style="font-size:12.5px;margin-top:8px">Оба значения лежат в настройках расширения. Они хранятся только в браузере этого телефона.</div><div class="row"><button class="btn dng" id="tX">Убрать</button><button class="btn pri" id="tOk">Сохранить и обновить</button></div>`);
+  sheet(`<h3>Telegram-мост</h3><div class="lbl">Токен бота (тот же, что в расширении)</div><input class="field" id="tT" value="${esc(tg.token||'')}" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="lbl">Chat id</div><input class="field" id="tC" value="${esc(tg.chat||'')}" autocomplete="off" inputmode="numeric"><div class="lbl">Адрес мостика (если сделан)</div><input class="field" id="tP" value="${esc(tg.proxy||'')}" placeholder="https://….workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="mute" style="font-size:12.5px;margin-top:8px">Токен и chat id лежат в настройках расширения. Они хранятся только в браузере этого телефона.</div><div class="row"><button class="btn dng" id="tX">Убрать</button><button class="btn pri" id="tOk">Сохранить и обновить</button></div>`);
   $('#tX').onclick=async()=>{setTg({});await back();toast('Telegram отключён')};
   $('#tOk').onclick=async()=>{
     const t=$('#tT').value.trim(),c=$('#tC').value.trim();
     if(!TG_RE.test(t)){toast('Токен выглядит неправильно');return}
     if(!c){toast('Впиши chat id');return}
-    setTg({token:t,chat:c});await back();toast('Обновляю…');ao3Refresh(false)};
+    const px=$('#tP').value.trim();if(px&&!/^https:\/\/[^\s]+$/.test(px)){toast('Адрес мостика должен начинаться с https://');return}
+    setTg({token:t,chat:c,proxy:px});await back();toast('Обновляю…');ao3Refresh(false)};
 };
 $('#ao3file').addEventListener('change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
